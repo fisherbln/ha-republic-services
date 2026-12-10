@@ -71,6 +71,11 @@ class RepublicAuth:
         self._access_token: str | None = None
         self._access_exp: float = 0.0
         self._lock = asyncio.Lock()
+        # None = not tried yet, True = last refresh worked, False = token is dead.
+        # Network blips and 5xx leave it unchanged, so an outage at Republic
+        # never reads as an expired sign-in.
+        self.auth_ok: bool | None = None
+        self.last_refresh: float | None = None
 
     @property
     def refresh_token(self) -> str:
@@ -119,6 +124,7 @@ class RepublicAuth:
                         "unauthorized_client",
                         "access_denied",
                     ):
+                        self.auth_ok = False
                         raise RepublicAuthError(
                             f"Refresh token rejected ({error}): "
                             f"{data.get('error_description', '')}"
@@ -134,6 +140,8 @@ class RepublicAuth:
         self._access_exp = _decode_jwt_exp(self._access_token) or (
             time.time() + float(data.get("expires_in", 3600))
         )
+        self.auth_ok = True
+        self.last_refresh = time.time()
 
         # Persist the rotated refresh token before returning. If rotation did
         # not occur (some tenants don't rotate), keep the existing one.

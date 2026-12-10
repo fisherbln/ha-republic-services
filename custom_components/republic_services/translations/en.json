@@ -2,27 +2,33 @@
   "config": {
     "step": {
       "user": {
-        "title": "Republic Services",
-        "description": "Paste the refresh token produced by the one-time bootstrap tool (the bookmarklet you run while signed in to republicservices.com).",
+        "title": "Connect Republic Services",
+        "description": "1. Sign in at [republicservices.com](https://www.republicservices.com/account/dashboard) in a browser.\n2. On that tab, run the **Republic token** bookmarklet (see the [README](https://github.com/fisherbln/ha-republic-services#getting-a-token)).\n3. Paste the token it shows below.\n\nEach token works once. If setup fails, run the bookmarklet again for a fresh one.",
         "data": {
           "refresh_token": "Refresh token"
         }
       },
       "reauth_confirm": {
-        "title": "Republic Services sign-in expired",
-        "description": "Run the bootstrap bookmarklet again while signed in to republicservices.com and paste the new refresh token here.",
+        "title": "Reconnect Republic Services",
+        "description": "Home Assistant's sign-in to Republic Services has expired, so missed-pickup reports can't be filed.\n\n1. Sign in at [republicservices.com](https://www.republicservices.com/account/dashboard) in a browser.\n2. On that tab, run the **Republic token** bookmarklet.\n3. Paste the new token below.",
         "data": {
           "refresh_token": "Refresh token"
         }
       }
     },
     "error": {
-      "invalid_auth": "That refresh token was rejected. Generate a fresh one and try again.",
-      "cannot_connect": "Signed in, but couldn't reach the Republic Services account API. Try again shortly."
+      "invalid_auth": "Republic rejected that token. Tokens work once: run the bookmarklet again and paste the new one.",
+      "cannot_connect": "Signed in, but couldn't read your account from Republic Services. Try again in a few minutes with a fresh token."
     },
     "abort": {
       "already_configured": "This Republic Services account is already set up.",
-      "reauth_successful": "Re-authentication was successful."
+      "reauth_successful": "Reconnected to Republic Services."
+    }
+  },
+  "issues": {
+    "auth_expired": {
+      "title": "Republic Services sign-in expired",
+      "description": "Home Assistant can no longer sign in to Republic Services for **{entry_title}**, so missed-pickup reports can't be filed.\n\nTo reconnect:\n1. Sign in at [republicservices.com](https://www.republicservices.com/account/dashboard) in a browser.\n2. On that tab, run the **Republic token** bookmarklet and copy the token.\n3. Open **Settings → Devices & services**, choose **Reconfigure** on the Republic Services prompt, and paste the token.\n\nThis message clears itself once the integration reconnects."
     }
   },
   "services": {

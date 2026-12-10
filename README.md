@@ -37,18 +37,40 @@ and you just run the bootstrap again.
    `custom_components/republic_services/` → `/config/custom_components/republic_services/`
    (via Studio Code Server, Samba, or your usual route).
 2. **Restart Home Assistant.**
-3. **Get a refresh token (one-time):**
-   - Sign in to <https://www.republicservices.com> in any browser.
-   - On that tab, run the bootstrap: either add
-     `bootstrap/republic_token_bookmarklet.txt` as a browser bookmark and click
-     it, or paste the contents of `republic_token_bookmarklet.js` into the
-     DevTools console on the republicservices.com tab.
-   - A box appears with a refresh token. Copy it.
+3. **Get a refresh token** (see [Getting a token](#getting-a-token)).
 4. **Add the integration:** Settings → Devices & Services → Add Integration →
    *Republic Services* → paste the refresh token.
    It discovers your account, site and carts automatically.
 5. **Add the confirmation automation** (`ha-config/automation_report_confirmation.yaml`)
    and **the dashboard card** (`ha-config/dashboard_report_card.yaml`).
+
+## Getting a token
+
+1. Sign in to <https://www.republicservices.com> in any browser.
+2. On that tab, run the bootstrap, either way:
+   - **Console:** open DevTools (Chrome `Cmd+Option+J`), paste the contents of
+     `bootstrap/republic_token_bookmarklet.js`, press Enter. Chrome may ask you
+     to type `allow pasting` first.
+   - **Bookmark:** save the whole line from
+     `bootstrap/republic_token_bookmarklet.txt` (it starts with `javascript:`)
+     as a bookmark's URL, then click it on the signed-in tab.
+3. A box appears with a refresh token. Copy it.
+
+Each token works **once**: Home Assistant swaps it for a new one the moment it
+signs in, even if setup then fails. If a setup attempt fails, get a fresh token.
+
+## Re-authenticating
+
+The integration keeps its own sign-in alive, but Republic will eventually end
+it (expiry not known yet; likely weeks). When that happens:
+
+- `binary_sensor.<…>_account_connection` turns **off**,
+- an error appears in **Settings → System → Repairs** and in the log,
+- Home Assistant shows a **Reconfigure** prompt under Settings → Devices &
+  services.
+
+Get a fresh token ([above](#getting-a-token)), open the prompt, and paste it.
+The repair clears itself once the integration reconnects.
 
 ## Using it
 
@@ -66,8 +88,10 @@ and you just run the bootstrap again.
 
 - `sensor.<cart>_next_pickup` — next scheduled pickup date per cart, with
   `last_serviced` / `last_route_status` attributes.
-- `binary_sensor.republic_services_account_connection` — on while the token is
-  healthy; goes off (and starts re-auth) if the sign-in dies.
+- `binary_sensor.republic_services_account_connection` — on while the sign-in
+  works; turns off (and starts re-auth) only when Republic rejects the token, so
+  a Republic outage doesn't trip it. Attributes: `last_token_refresh`,
+  `last_data_update_ok`.
 
 ## Notes / limitations
 

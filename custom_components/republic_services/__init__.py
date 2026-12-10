@@ -41,6 +41,7 @@ from .const import (
     SERVICE_REPORT_MISSED_PICKUP,
 )
 from .coordinator import RepublicCoordinator
+from .issues import async_clear_auth_issue, async_raise_auth_issue
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -66,10 +67,14 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     try:
         await auth.async_get_access_token()
     except RepublicAuthError as err:
+        async_raise_auth_issue(hass, entry, str(err))
         raise ConfigEntryAuthFailed(str(err)) from err
     except RepublicApiError as err:
         # Transient: let HA retry setup later.
         raise ConfigEntryNotReady(str(err)) from err
+
+    # Signed in: clear any leftover "sign-in expired" repair.
+    async_clear_auth_issue(hass, entry)
 
     coordinator = RepublicCoordinator(hass, entry, api)
     await coordinator.async_config_entry_first_refresh()
@@ -84,7 +89,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         try:
             await auth.async_keepalive()
         except RepublicAuthError as err:
-            _LOGGER.warning("Republic Services token needs re-auth: %s", err)
+            async_raise_auth_issue(hass, entry, str(err))
+            coordinator.async_update_listeners()  # flip the connection sensor off now
             entry.async_start_reauth(hass)
         except RepublicApiError as err:
             _LOGGER.debug("Republic Services keep-alive transient error: %s", err)
@@ -194,6 +200,8 @@ def _async_register_services(hass: HomeAssistant) -> None:
                     note=note,
                 )
             except RepublicAuthError as err:
+                async_raise_auth_issue(hass, entry, str(err))
+                store["coordinator"].async_update_listeners()
                 entry.async_start_reauth(hass)
                 raise HomeAssistantError(
                     "Republic Services sign-in expired; re-authenticate the "

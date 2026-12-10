@@ -22,6 +22,7 @@ from .const import (
     CONF_SITE_ID,
     DOMAIN,
 )
+from .issues import async_raise_auth_issue
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -54,6 +55,7 @@ class RepublicCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
             # nextServiceDays for every cart.
             containers = await self.api.async_get_containers(account_id, site_id)
         except RepublicAuthError as err:
+            async_raise_auth_issue(self.hass, self.entry, str(err))
             raise ConfigEntryAuthFailed(str(err)) from err
         except RepublicApiError as err:
             raise UpdateFailed(str(err)) from err

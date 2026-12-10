@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 from homeassistant.components.binary_sensor import (
     BinarySensorDeviceClass,
     BinarySensorEntity,
@@ -11,6 +13,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
+import homeassistant.util.dt as dt_util
 
 from .const import CONF_ACCOUNT_ID, DOMAIN
 from .coordinator import RepublicCoordinator
@@ -47,5 +50,24 @@ class RepublicConnectionSensor(
         )
 
     @property
+    def available(self) -> bool:
+        # This sensor reports the sign-in itself, so it stays available and
+        # reads "off" when the sign-in dies (a CoordinatorEntity would
+        # otherwise go "unavailable" exactly when it matters).
+        return True
+
+    @property
     def is_on(self) -> bool:
-        return self.coordinator.last_update_success
+        # Only a rejected refresh token turns this off; a Republic outage or a
+        # network blip does not.
+        return self.coordinator.api.auth.auth_ok is not False
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        last = self.coordinator.api.auth.last_refresh
+        return {
+            "last_token_refresh": (
+                dt_util.utc_from_timestamp(last).isoformat() if last else None
+            ),
+            "last_data_update_ok": self.coordinator.last_update_success,
+        }
