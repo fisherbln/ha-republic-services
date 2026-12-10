@@ -17,7 +17,9 @@ from .const import (
     CART_INFOPRO_ID,
     CART_NEXT_SERVICE,
     COORDINATOR_INTERVAL_HOURS,
+    CONF_ACCOUNT_ID,
     CONF_CARTS,
+    CONF_SITE_ID,
     DOMAIN,
 )
 
@@ -44,18 +46,19 @@ class RepublicCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
         return self.entry.data.get(CONF_CARTS, [])
 
     async def _async_update_data(self) -> dict[str, dict[str, Any]]:
-        lat = self.entry.data["latitude"]
-        lng = self.entry.data["longitude"]
+        account_id = self.entry.data[CONF_ACCOUNT_ID]
+        site_id = self.entry.data[CONF_SITE_ID]
         try:
-            # A keep-alive refresh happens implicitly here via the first API call;
-            # service profiles carry nextServiceDays for every container.
-            profiles = await self.api.async_get_service_profiles(lat, lng)
+            # The first API call here also refreshes the access token, keeping
+            # the rotating refresh-token family alive. Container records carry
+            # nextServiceDays for every cart.
+            containers = await self.api.async_get_containers(account_id, site_id)
         except RepublicAuthError as err:
             raise ConfigEntryAuthFailed(str(err)) from err
         except RepublicApiError as err:
             raise UpdateFailed(str(err)) from err
 
-        by_container = {p.get("infoProContainerId"): p for p in profiles}
+        by_container = {c.get("infoProContainerId"): c for c in containers}
         result: dict[str, dict[str, Any]] = {}
         for cart in self.carts:
             info_pro = cart[CART_INFOPRO_ID]

@@ -1,7 +1,7 @@
 {
   "domain": "republic_services",
   "name": "Republic Services",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "documentation": "https://github.com/fisherbln/ha-republic-services",
   "issue_tracker": "https://github.com/fisherbln/ha-republic-services/issues",
   "dependencies": [],

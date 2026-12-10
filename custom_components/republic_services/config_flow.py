@@ -71,31 +71,29 @@ async def _discover(
             continue
         sites = await api.async_get_sites(account_id)
         for site in sites:
-            addr = site.get("siteAddress", {})
-            lat = addr.get("latitude")
-            lng = addr.get("longitude")
-            if lat is None or lng is None:
+            site_id = site.get("siteId")
+            if not site_id:
                 continue
-            profiles = await api.async_get_service_profiles(lat, lng)
+            containers = await api.async_get_containers(account_id, site_id)
             residential = [
-                p
-                for p in profiles
-                if (p.get("containerCategory") or "").lower() == "residential"
-                and p.get("containerId")
-                and p.get("infoProContainerId")
+                c
+                for c in containers
+                if (c.get("containerCategory") or "").lower() == "residential"
+                and c.get("containerId")
+                and c.get("infoProContainerId")
             ]
             if residential:
                 chosen_account = account_id
                 chosen_site = site
                 carts = [
                     {
-                        CART_KEY: _cart_key(p.get("productDescription", "")),
-                        CART_NAME: _friendly_name(p.get("productDescription", "")),
-                        CART_CONTAINER_ID: p["containerId"],
-                        CART_INFOPRO_ID: p["infoProContainerId"],
-                        CART_PRODUCT_DESC: p.get("productDescription", ""),
+                        CART_KEY: _cart_key(c.get("productDescription", "")),
+                        CART_NAME: _friendly_name(c.get("productDescription", "")),
+                        CART_CONTAINER_ID: c["containerId"],
+                        CART_INFOPRO_ID: c["infoProContainerId"],
+                        CART_PRODUCT_DESC: c.get("productDescription", ""),
                     }
-                    for p in residential
+                    for c in residential
                 ]
                 break
         if chosen_account:

@@ -209,13 +209,19 @@ class RepublicApi:
             return payload["sites"]
         return payload if isinstance(payload, list) else []
 
-    async def async_get_service_profiles(
-        self, latitude: float, longitude: float
+    async def async_get_containers(
+        self, account_id: str, site_id: str
     ) -> list[dict[str, Any]]:
-        """Return the container list with availableServices and nextServiceDays."""
+        """Return the account/site container list (authoritative, not geo-matched).
+
+        Mirrors the website's getContainersV2 call. Each item carries
+        containerId, infoProContainerId, containerCategory, productDescription
+        and nextServiceDays.
+        """
         data = await self._request(
-            "GET",
-            f"/api/v1/customerServiceProfiles?latitude={latitude}&longitude={longitude}",
+            "POST",
+            f"/api/v2/mr/accounts/{account_id}/sites/{site_id}/containers",
+            json_body={"containerStatus": "Open", "refresh": False, "includeDetails": True},
         )
         payload = data.get("data", data)
         return payload if isinstance(payload, list) else []
