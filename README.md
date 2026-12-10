@@ -69,8 +69,38 @@ it (expiry not known yet; likely weeks). When that happens:
 - Home Assistant shows a **Reconfigure** prompt under Settings → Devices &
   services.
 
-Get a fresh token ([above](#getting-a-token)), open the prompt, and paste it.
-The repair clears itself once the integration reconnects.
+### One-click reconnect (recommended)
+
+Once the integration is set up it creates a private reconnect address, and its
+**Configure** page (Settings → Devices & services → Republic Services →
+Configure) shows a personal **Reconnect** bookmarklet. Save it as a bookmark
+once. Then reconnecting is:
+
+1. Sign in at <https://www.republicservices.com>.
+2. Click the bookmark on that tab.
+
+The bookmarklet signs in silently (no captcha, since you just signed in), sends
+the fresh token to Home Assistant's webhook, and Home Assistant checks it
+belongs to the **same Republic account**, swaps it in, closes the re-auth
+prompt, clears the repair and reloads. It fires
+`republic_services_reconnected` on success and
+`republic_services_reconnect_failed` (with `reason`: `rejected`,
+`wrong_account`, `cannot_connect`, `no_token`) otherwise, so an automation can
+notify you either way (`ha-config/automation_reconnect_result.yaml`).
+
+Notes:
+- It needs an **HTTPS external URL** (Settings → System → Network); a page on
+  republicservices.com can't send to an `http://` address.
+- The webhook accepts only POSTs, ignores repeats within 10 seconds, and never
+  stores a token for a different account. Treat the bookmarklet like a
+  password: it contains the reconnect address.
+- It works in desktop browsers. iPhone Safari can run bookmarklets, but saving
+  one there is fiddly.
+
+### By hand
+
+Get a fresh token ([above](#getting-a-token)), open the Reconfigure prompt, and
+paste it. The repair clears itself once the integration reconnects.
 
 ## Using it
 
@@ -105,3 +135,13 @@ The repair clears itself once the integration reconnects.
   just makes reporting one a one-tap (or one-sensor) action.
 - Credentials live only in the HA config entry. Nothing is written to the repo,
   and the refresh token is never printed.
+
+## Development
+
+End-to-end tests run the real setup, webhook, re-auth and Configure flows against
+a fake Republic API:
+
+```sh
+python3 -m venv .venv && .venv/bin/pip install -r requirements_test.txt
+.venv/bin/python -m pytest tests -q
+```

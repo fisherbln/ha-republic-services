@@ -1,0 +1,31 @@
+# Pushover after the one-click Reconnect bookmark runs: success or the reason it
+# failed. Paste into a new automation (Edit in YAML).
+alias: Republic Services - reconnect result
+description: Push the outcome of the one-click Reconnect bookmark.
+mode: queued
+triggers:
+  - trigger: event
+    event_type: republic_services_reconnected
+    id: ok
+  - trigger: event
+    event_type: republic_services_reconnect_failed
+    id: failed
+conditions: []
+actions:
+  - choose:
+      - conditions:
+          - condition: trigger
+            id: ok
+        sequence:
+          - action: notify.pushover
+            data:
+              title: Republic Services reconnected
+              message: Missed-pickup reporting works again.
+      - conditions:
+          - condition: trigger
+            id: failed
+        sequence:
+          - action: notify.pushover
+            data:
+              title: Republic Services reconnect failed
+              message: "{{ trigger.event.data.message }}"

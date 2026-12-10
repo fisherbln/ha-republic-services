@@ -42,6 +42,7 @@ from .const import (
 )
 from .coordinator import RepublicCoordinator
 from .issues import async_clear_auth_issue, async_raise_auth_issue
+from .reconnect import async_ensure_webhook, async_remove_webhook
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -50,6 +51,10 @@ PLATFORMS = [Platform.SENSOR, Platform.BINARY_SENSOR]
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Set up Republic Services from a config entry."""
+    # The reconnect webhook goes up first and stays up even if sign-in fails
+    # below: a dead sign-in is exactly when the one-click reconnect is needed.
+    async_ensure_webhook(hass, entry)
+
     session = async_get_clientsession(hass)
 
     async def _save_refresh_token(new_token: str) -> None:
@@ -105,6 +110,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
     _async_register_services(hass)
     return True
+
+
+async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    """Deleting the integration also removes its reconnect webhook."""
+    async_remove_webhook(hass, entry)
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:

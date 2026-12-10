@@ -1,0 +1,41 @@
+# Pushover when the Republic Services sign-in dies (connection sensor off for
+# 5 min) or the integration isn't running at all (unavailable for 30 min).
+# Change the entity ID to match yours.
+alias: Republic Services - sign-in lost
+mode: single
+triggers:
+  - trigger: state
+    entity_id: binary_sensor.system_republic_services_account_connection
+    to: "off"
+    for:
+      minutes: 5
+    id: signed_out
+  - trigger: state
+    entity_id: binary_sensor.system_republic_services_account_connection
+    to: unavailable
+    for:
+      minutes: 30
+    id: not_running
+conditions: []
+actions:
+  - choose:
+      - conditions:
+          - condition: trigger
+            id: signed_out
+        sequence:
+          - action: notify.pushover
+            data:
+              title: Republic Services sign-in expired
+              message: >-
+                Sign in at republicservices.com and click your Reconnect
+                bookmark (or paste a fresh token under Reconfigure).
+      - conditions:
+          - condition: trigger
+            id: not_running
+        sequence:
+          - action: notify.pushover
+            data:
+              title: Republic Services integration down
+              message: >-
+                Unavailable for 30 minutes. Check Settings > Repairs and
+                Settings > Devices & services.

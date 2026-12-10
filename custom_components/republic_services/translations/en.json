@@ -10,7 +10,7 @@
       },
       "reauth_confirm": {
         "title": "Reconnect Republic Services",
-        "description": "Home Assistant's sign-in to Republic Services has expired, so missed-pickup reports can't be filed.\n\n1. Sign in at [republicservices.com](https://www.republicservices.com/account/dashboard) in a browser.\n2. On that tab, run the **Republic token** bookmarklet.\n3. Paste the new token below.",
+        "description": "Home Assistant's sign-in to Republic Services has expired, so missed-pickup reports can't be filed.\n\n**Quickest:** sign in at [republicservices.com](https://www.republicservices.com/account/dashboard) and click your **Reconnect** bookmark. This prompt closes by itself and you get a notification. (No bookmark yet? It's on this integration's **Configure** page.)\n\n**Or by hand:** run the Republic token bookmarklet on that tab and paste the token below.",
         "data": {
           "refresh_token": "Refresh token"
         }
@@ -18,7 +18,8 @@
     },
     "error": {
       "invalid_auth": "Republic rejected that token. Tokens work once: run the bookmarklet again and paste the new one.",
-      "cannot_connect": "Signed in, but couldn't read your account from Republic Services. Try again in a few minutes with a fresh token."
+      "cannot_connect": "Signed in, but couldn't read your account from Republic Services. Try again in a few minutes with a fresh token.",
+      "wrong_account": "That token is for a different Republic Services account than the one set up here."
     },
     "abort": {
       "already_configured": "This Republic Services account is already set up.",
@@ -28,7 +29,7 @@
   "issues": {
     "auth_expired": {
       "title": "Republic Services sign-in expired",
-      "description": "Home Assistant can no longer sign in to Republic Services for **{entry_title}**, so missed-pickup reports can't be filed.\n\nTo reconnect:\n1. Sign in at [republicservices.com](https://www.republicservices.com/account/dashboard) in a browser.\n2. On that tab, run the **Republic token** bookmarklet and copy the token.\n3. Open **Settings → Devices & services**, choose **Reconfigure** on the Republic Services prompt, and paste the token.\n\nThis message clears itself once the integration reconnects."
+      "description": "Home Assistant can no longer sign in to Republic Services for **{entry_title}**, so missed-pickup reports can't be filed.\n\n**Quickest:** sign in at [republicservices.com](https://www.republicservices.com/account/dashboard) and click your **Reconnect** bookmark. Everything else happens on its own, and you get a notification.\n\n**No bookmark yet?** Open **Settings → Devices & services → Republic Services → Configure** and save the one shown there.\n\n**Or by hand:** run the Republic token bookmarklet on the republicservices.com tab, then choose **Reconfigure** on the Republic Services prompt and paste the token.\n\nThis message clears itself once the integration reconnects."
     }
   },
   "services": {
@@ -45,6 +46,18 @@
           "description": "Optional note added to the report."
         }
       }
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Your Reconnect bookmark",
+        "description": "When the Republic Services sign-in expires, this bookmark reconnects Home Assistant in one click.\n\n**Save it once (on your computer):**\n1. Bookmark any page, then edit the bookmark.\n2. Name it **Reconnect Republic** and replace its URL with everything in the box below (it starts with `javascript:`).\n\n**To reconnect:** sign in at [republicservices.com](https://www.republicservices.com/account/dashboard), then click the bookmark on that tab. It sends a fresh sign-in to {ha_url}, and you get a notification when it's done.\n\nKeep this private: it contains your Home Assistant's reconnect address.\n\n```\n{bookmarklet}\n```"
+      }
+    },
+    "abort": {
+      "no_url": "Home Assistant has no HTTPS external URL, which the bookmark needs to reach it. Set one under Settings → System → Network.",
+      "not_ready": "The reconnect address is created when the integration starts. Restart Home Assistant, then open this page again."
     }
   }
 }

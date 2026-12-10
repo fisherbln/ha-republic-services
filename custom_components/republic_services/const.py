@@ -61,4 +61,11 @@ ATTR_NOTE = "note"
 # Event fired after a report is filed (for automations / notifications).
 EVENT_REPORT_FILED = "republic_services_report_filed"
 
+# One-click reconnect: the bookmarklet posts a fresh token to this webhook.
+CONF_WEBHOOK_ID = "webhook_id"
+EVENT_RECONNECTED = "republic_services_reconnected"
+EVENT_RECONNECT_FAILED = "republic_services_reconnect_failed"
+# Ignore webhook posts that arrive faster than this (each one costs a sign-in).
+WEBHOOK_MIN_INTERVAL_SECONDS = 10
+
 REQUEST_TYPE_MISSED_PICKUP = "missed-pickup"
