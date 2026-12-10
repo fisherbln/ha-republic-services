@@ -1,0 +1,13 @@
+{
+  "domain": "republic_services",
+  "name": "Republic Services",
+  "version": "0.1.0",
+  "documentation": "https://github.com/fisherbln/ha-republic-services",
+  "issue_tracker": "https://github.com/fisherbln/ha-republic-services/issues",
+  "dependencies": [],
+  "codeowners": ["@fisherbln"],
+  "requirements": [],
+  "iot_class": "cloud_polling",
+  "integration_type": "service",
+  "config_flow": true
+}

@@ -1,0 +1,31 @@
+report_missed_pickup:
+  name: Report missed pickup
+  description: >-
+    File a missed-pickup report with Republic Services for one cart. Returns the
+    confirmation reference. Republic rejects a second report for the same cart on
+    the same day.
+  fields:
+    cart:
+      name: Cart
+      description: Which cart was missed.
+      required: true
+      example: trash
+      selector:
+        select:
+          custom_value: true
+          options:
+            - label: Trash
+              value: trash
+            - label: Recycling
+              value: recycle
+            - label: Yard waste cart
+              value: yard_cart
+            - label: Yard waste bags/bundles
+              value: yard_bags
+    note:
+      name: Note
+      description: Optional note added to the report.
+      required: false
+      example: Cart was at the curb by 6am.
+      selector:
+        text:

@@ -1,0 +1,81 @@
+"""Data update coordinator for Republic Services."""
+
+from __future__ import annotations
+
+import logging
+from datetime import timedelta
+from typing import Any
+
+from homeassistant.config_entries import ConfigEntry
+from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import ConfigEntryAuthFailed
+from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
+
+from .api import RepublicApi, RepublicApiError, RepublicAuthError
+from .const import (
+    CART_CONTAINER_ID,
+    CART_INFOPRO_ID,
+    CART_NEXT_SERVICE,
+    COORDINATOR_INTERVAL_HOURS,
+    CONF_CARTS,
+    DOMAIN,
+)
+
+_LOGGER = logging.getLogger(__name__)
+
+
+class RepublicCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
+    """Polls next-pickup and last-serviced data for each cart."""
+
+    def __init__(
+        self, hass: HomeAssistant, entry: ConfigEntry, api: RepublicApi
+    ) -> None:
+        super().__init__(
+            hass,
+            _LOGGER,
+            name=DOMAIN,
+            update_interval=timedelta(hours=COORDINATOR_INTERVAL_HOURS),
+        )
+        self.entry = entry
+        self.api = api
+
+    @property
+    def carts(self) -> list[dict[str, Any]]:
+        return self.entry.data.get(CONF_CARTS, [])
+
+    async def _async_update_data(self) -> dict[str, dict[str, Any]]:
+        lat = self.entry.data["latitude"]
+        lng = self.entry.data["longitude"]
+        try:
+            # A keep-alive refresh happens implicitly here via the first API call;
+            # service profiles carry nextServiceDays for every container.
+            profiles = await self.api.async_get_service_profiles(lat, lng)
+        except RepublicAuthError as err:
+            raise ConfigEntryAuthFailed(str(err)) from err
+        except RepublicApiError as err:
+            raise UpdateFailed(str(err)) from err
+
+        by_container = {p.get("infoProContainerId"): p for p in profiles}
+        result: dict[str, dict[str, Any]] = {}
+        for cart in self.carts:
+            info_pro = cart[CART_INFOPRO_ID]
+            profile = by_container.get(info_pro, {})
+            next_days = profile.get("nextServiceDays") or []
+            entry: dict[str, Any] = {
+                CART_NEXT_SERVICE: next_days[0] if next_days else None,
+                "route_suspended": any(
+                    rd.get("isRouteSuspended")
+                    for rd in profile.get("routeDetails", [])
+                ),
+            }
+            # Latest serviced date, best-effort (don't fail the whole update).
+            try:
+                history = await self.api.async_get_service_history(info_pro)
+                serviced = [h for h in history if h.get("status") == "SERVICED"]
+                if serviced:
+                    entry["last_serviced"] = serviced[0].get("routeDate")
+                    entry["last_route_status"] = serviced[0].get("routeStatus")
+            except RepublicApiError:
+                pass
+            result[cart[CART_CONTAINER_ID]] = entry
+        return result

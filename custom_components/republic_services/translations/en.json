@@ -1,0 +1,44 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Republic Services",
+        "description": "Paste the refresh token produced by the one-time bootstrap tool (the bookmarklet you run while signed in to republicservices.com).",
+        "data": {
+          "refresh_token": "Refresh token"
+        }
+      },
+      "reauth_confirm": {
+        "title": "Republic Services sign-in expired",
+        "description": "Run the bootstrap bookmarklet again while signed in to republicservices.com and paste the new refresh token here.",
+        "data": {
+          "refresh_token": "Refresh token"
+        }
+      }
+    },
+    "error": {
+      "invalid_auth": "That refresh token was rejected. Generate a fresh one and try again.",
+      "cannot_connect": "Signed in, but couldn't reach the Republic Services account API. Try again shortly."
+    },
+    "abort": {
+      "already_configured": "This Republic Services account is already set up.",
+      "reauth_successful": "Re-authentication was successful."
+    }
+  },
+  "services": {
+    "report_missed_pickup": {
+      "name": "Report missed pickup",
+      "description": "File a missed-pickup report with Republic Services for one cart.",
+      "fields": {
+        "cart": {
+          "name": "Cart",
+          "description": "Which cart was missed."
+        },
+        "note": {
+          "name": "Note",
+          "description": "Optional note added to the report."
+        }
+      }
+    }
+  }
+}
