@@ -1,0 +1,52 @@
+# A simple "Report missed pickup" card: four buttons, each with a confirmation
+# dialog so a mis-tap can't file a report. Works on any Lovelace dashboard with
+# no custom cards. Add it to a view (e.g. the Settings view), or let me drop it
+# onto overview-v2 via the HA connector once the integration is installed.
+#
+# Each button calls the republic_services.report_missed_pickup service. The
+# Pushover confirmation is sent by the automation (automation_report_confirmation.yaml),
+# so it also fires for reports filed by future cart sensors.
+type: grid
+columns: 2
+square: false
+cards:
+  - type: button
+    name: Trash missed
+    icon: mdi:trash-can
+    tap_action:
+      action: perform-action
+      perform_action: republic_services.report_missed_pickup
+      data:
+        cart: trash
+      confirmation:
+        text: File a missed-pickup report for the TRASH cart with Republic?
+  - type: button
+    name: Recycling missed
+    icon: mdi:recycle
+    tap_action:
+      action: perform-action
+      perform_action: republic_services.report_missed_pickup
+      data:
+        cart: recycle
+      confirmation:
+        text: File a missed-pickup report for the RECYCLING cart with Republic?
+  - type: button
+    name: Yard cart missed
+    icon: mdi:leaf
+    tap_action:
+      action: perform-action
+      perform_action: republic_services.report_missed_pickup
+      data:
+        cart: yard_cart
+      confirmation:
+        text: File a missed-pickup report for the YARD WASTE CART with Republic?
+  - type: button
+    name: Yard bags missed
+    icon: mdi:sack
+    tap_action:
+      action: perform-action
+      perform_action: republic_services.report_missed_pickup
+      data:
+        cart: yard_bags
+      confirmation:
+        text: File a missed-pickup report for YARD WASTE BAGS/BUNDLES with Republic?
