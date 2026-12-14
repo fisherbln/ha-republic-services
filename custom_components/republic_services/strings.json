@@ -58,7 +58,7 @@
     "step": {
       "init": {
         "title": "Your Reconnect bookmark",
-        "description": "When the Republic Services sign-in expires, this bookmark reconnects Home Assistant in one click.\n\n**Save it once (on your computer):**\n1. Bookmark any page, then edit the bookmark.\n2. Name it **Reconnect Republic** and replace its URL with everything in the box below (it starts with `javascript:`).\n\n**To reconnect:** sign in at [republicservices.com]({republic_url}), then click the bookmark on that tab. It sends a fresh sign-in to {ha_url} and pops up a message saying whether it worked. You also get a notification.\n\nKeep this private: it contains your Home Assistant's reconnect address.\n\n```\n{bookmarklet}\n```\n\nThink someone else has this bookmark? Tick **Make a new reconnect address** and submit: the old bookmark stops working and you get a new one.",
+        "description": "When the Republic Services sign-in expires, this bookmark reconnects Home Assistant in one click.\n\n**Save it once:** {bookmark_link}. On a computer, drag **Reconnect Republic** from that page onto your bookmarks bar, or click **Copy bookmark** and paste it as a bookmark's URL. (The link works for 15 minutes; reopen this dialog for a new one.)\n\n**To reconnect:** sign in at [republicservices.com]({republic_url}), then click the bookmark on that tab. It sends a fresh sign-in to {ha_url} and pops up a message saying whether it worked. You also get a notification.\n\nKeep it private: it contains your Home Assistant's reconnect address.\n\nThink someone else has this bookmark? Tick **Make a new reconnect address** and submit: the old bookmark stops working and you get a new one.\n\nThe bookmark code, if you'd rather copy it by hand:\n\n```\n{bookmarklet}\n```",
         "data": {
           "regenerate": "Make a new reconnect address"
         },
@@ -68,7 +68,7 @@
       },
       "regenerated": {
         "title": "Your new Reconnect bookmark",
-        "description": "The old reconnect address is gone, so the old bookmark no longer works. Replace its URL with everything in the box below (it starts with `javascript:`).\n\nKeep this private: it contains your Home Assistant's reconnect address.\n\n```\n{bookmarklet}\n```"
+        "description": "The old reconnect address is gone, so the old bookmark no longer works.\n\n**Save the new one:** {bookmark_link}, then drag or copy the new bookmark from there and replace the old one. (The link works for 15 minutes.)\n\nKeep it private: it contains your Home Assistant's reconnect address.\n\nThe bookmark code, if you'd rather copy it by hand:\n\n```\n{bookmarklet}\n```"
       }
     },
     "abort": {

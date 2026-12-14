@@ -366,3 +366,67 @@ async def test_user_flow_creates_entry(hass: HomeAssistant, aioclient_mock):
     assert result["type"] == "create_entry"
     assert result["data"][CONF_REFRESH_TOKEN] == "rt-first" and result["data"]["account_id"] == ACCT
     assert result["title"] == "Republic Services (123 EXAMPLE ST)"
+
+
+# --- v0.1.6: bookmark page with Copy button ------------------------------
+
+async def test_bookmark_page(hass: HomeAssistant, aioclient_mock, hass_client, hass_client_no_auth,
+                             hass_access_token, hass_read_only_access_token):
+    import html as _html
+    from yarl import URL
+    from homeassistant.components.http.auth import async_sign_path
+    await hass.config.async_update(external_url="https://ha.example.org")
+    mock_token_ok(aioclient_mock); mock_account(aioclient_mock)
+    entry = MockConfigEntry(domain=DOMAIN, data={**entry_data(), CONF_WEBHOOK_ID: "wh-page"}, unique_id=ACCT)
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+    # The Configure dialog links to the page with a signed, short-lived link.
+    result = await hass.config_entries.options.async_init(entry.entry_id)
+    link = result["description_placeholders"]["bookmark_page"]
+    assert link.startswith(f"/api/{DOMAIN}/bookmark/{entry.entry_id}?authSig=")
+
+    # An admin (signed in) gets the page: draggable link, Copy button, escaped code.
+    client = await hass_client()
+    page = await client.get(f"/api/{DOMAIN}/bookmark/{entry.entry_id}")
+    assert page.status == 200 and page.headers["Content-Type"].startswith("text/html")
+    body = await page.text()
+    assert 'id="copy"' in body and 'class="drag"' in body
+    [href] = [l.split('href="', 1)[1].split('"', 1)[0] for l in body.splitlines() if 'class="drag"' in l]
+    bm = _html.unescape(href)
+    assert bm.startswith("javascript:") and "wh-page" in bm and "https://ha.example.org" in bm
+    assert '"' not in href, "quotes must be escaped inside the attribute"
+    assert page.headers.get("Cache-Control") == "no-store"
+
+    # A signed link made for the admin opens without a sign-in.
+    admin_rt = hass.auth.async_validate_access_token(hass_access_token)
+    signed = async_sign_path(hass, f"/api/{DOMAIN}/bookmark/{entry.entry_id}", __import__("datetime").timedelta(minutes=5),
+                             refresh_token_id=admin_rt.id)
+    anon = await hass_client_no_auth()
+    assert (await anon.get(signed)).status == 200
+    # No signature: refused. Tampered signature: refused.
+    assert (await anon.get(f"/api/{DOMAIN}/bookmark/{entry.entry_id}")).status == 401
+    assert (await anon.get(str(URL(signed).with_query(authSig="x")))).status == 401
+    # A non-admin user: refused.
+    ro_rt = hass.auth.async_validate_access_token(hass_read_only_access_token)
+    ro_signed = async_sign_path(hass, f"/api/{DOMAIN}/bookmark/{entry.entry_id}", __import__("datetime").timedelta(minutes=5),
+                                refresh_token_id=ro_rt.id)
+    assert (await anon.get(ro_signed)).status == 403
+    # Unknown entry.
+    assert (await client.get(f"/api/{DOMAIN}/bookmark/nope")).status == 404
+
+
+async def test_bookmark_page_copy_button_runs(hass: HomeAssistant, tmp_path):
+    """The page's script parses, and the page shows the code exactly."""
+    import html as _html, re
+    from custom_components.republic_services.reconnect import build_bookmarklet, render_bookmark_page
+    bm = build_bookmarklet("https://ha.example.org", "wh-x")
+    page = render_bookmark_page(bm)
+    script = re.search(r"<script>(.*)</script>", page, re.S).group(1)
+    js = tmp_path / "page.js"; js.write_text(script)
+    if shutil.which("node"):
+        assert subprocess.run(["node", "--check", str(js)]).returncode == 0
+    ta = re.search(r'<textarea[^>]*>(.*)</textarea>', page, re.S).group(1)
+    assert _html.unescape(ta) == bm
+    assert "<script" not in ta

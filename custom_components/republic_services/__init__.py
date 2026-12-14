@@ -42,7 +42,11 @@ from .const import (
 )
 from .coordinator import RepublicCoordinator
 from .issues import async_clear_auth_issue, async_raise_auth_issue
-from .reconnect import async_ensure_webhook, async_remove_webhook
+from .reconnect import (
+    async_ensure_bookmark_view,
+    async_ensure_webhook,
+    async_remove_webhook,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -54,6 +58,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     # The reconnect webhook goes up first and stays up even if sign-in fails
     # below: a dead sign-in is exactly when the one-click reconnect is needed.
     async_ensure_webhook(hass, entry)
+    async_ensure_bookmark_view(hass)
 
     session = async_get_clientsession(hass)
 

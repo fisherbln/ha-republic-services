@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import html
 import logging
 from typing import Any
 
@@ -15,7 +16,7 @@ from homeassistant.config_entries import (
 )
 from homeassistant.core import callback
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
-from homeassistant.helpers.network import NoURLAvailableError, get_url
+from homeassistant.helpers.network import NoURLAvailableError
 from homeassistant.helpers.selector import (
     BooleanSelector,
     TextSelector,
@@ -33,7 +34,12 @@ from .const import (
     UI_LINKS,
 )
 from .discovery import async_discover
-from .reconnect import async_regenerate_webhook, build_bookmarklet
+from .reconnect import (
+    async_bookmark_page_link,
+    async_regenerate_webhook,
+    bookmarklet_ha_url,
+    build_bookmarklet,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -150,15 +156,22 @@ class RepublicConfigFlow(ConfigFlow, domain=DOMAIN):
 class RepublicOptionsFlow(OptionsFlow):
     """'Configure' page: this install's personal Reconnect bookmarklet."""
 
-    def _ha_url(self) -> str:
-        # The bookmarklet runs on an HTTPS page, so it can only reach an HTTPS
-        # Home Assistant URL (an http:// one is blocked as mixed content).
-        return get_url(
-            self.hass,
-            allow_internal=False,
-            require_ssl=True,
-            prefer_external=True,
-        )
+    def _placeholders(self, ha_url: str) -> dict[str, str]:
+        return {
+            "bookmarklet": build_bookmarklet(
+                ha_url, self.config_entry.data[CONF_WEBHOOK_ID]
+            ),
+            "bookmark_page": (page := async_bookmark_page_link(self.hass, self.config_entry)),
+            # HTML lives here, not in strings.json (hassfest forbids it there).
+            # target=_blank makes the dialog open it in a new tab instead of
+            # routing inside the Home Assistant app.
+            "bookmark_link": (
+                f'<a href="{html.escape(page, quote=True)}" target="_blank" '
+                'rel="noopener">open your bookmark page</a>'
+            ),
+            "ha_url": ha_url,
+            **UI_LINKS,
+        }
 
     async def async_step_init(
         self, user_input: dict[str, Any] | None = None
@@ -174,7 +187,7 @@ class RepublicOptionsFlow(OptionsFlow):
             # Set up at the next start; nothing to show yet.
             return self.async_abort(reason="not_ready")
         try:
-            ha_url = self._ha_url()
+            ha_url = bookmarklet_ha_url(self.hass)
         except NoURLAvailableError:
             return self.async_abort(reason="no_url")
 
@@ -183,11 +196,7 @@ class RepublicOptionsFlow(OptionsFlow):
             data_schema=vol.Schema(
                 {vol.Optional(CONF_REGENERATE, default=False): BooleanSelector()}
             ),
-            description_placeholders={
-                "bookmarklet": build_bookmarklet(ha_url, webhook_id),
-                "ha_url": ha_url,
-                **UI_LINKS,
-            },
+            description_placeholders=self._placeholders(ha_url),
         )
 
     async def async_step_regenerated(
@@ -197,16 +206,11 @@ class RepublicOptionsFlow(OptionsFlow):
         if user_input is not None:
             return self.async_create_entry(data=dict(self.config_entry.options))
         try:
-            ha_url = self._ha_url()
+            ha_url = bookmarklet_ha_url(self.hass)
         except NoURLAvailableError:
             return self.async_abort(reason="no_url")
         return self.async_show_form(
             step_id="regenerated",
             data_schema=vol.Schema({}),
-            description_placeholders={
-                "bookmarklet": build_bookmarklet(
-                    ha_url, self.config_entry.data[CONF_WEBHOOK_ID]
-                ),
-                "ha_url": ha_url,
-            },
+            description_placeholders=self._placeholders(ha_url),
         )

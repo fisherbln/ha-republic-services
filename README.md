@@ -83,8 +83,11 @@ it (expiry not known yet; likely weeks). When that happens:
 
 Once the integration is set up it creates a private reconnect address, and its
 **Configure** page (Settings → Devices & services → Republic Services →
-Configure) shows a personal **Reconnect** bookmarklet. Save it as a bookmark
-once. Then reconnecting is:
+Configure) links to your personal **bookmark page**. There, drag
+**Reconnect Republic** onto your bookmarks bar, or click **Copy bookmark** and
+paste it as a bookmark's URL (the steps for iPhone are on the page). The page
+is for administrators only, and the link to it works for 15 minutes. Then
+reconnecting is:
 
 1. Sign in at <https://www.republicservices.com>.
 2. Click the bookmark on that tab.

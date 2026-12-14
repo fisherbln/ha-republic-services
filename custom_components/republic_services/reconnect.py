@@ -14,6 +14,8 @@ start-up (which is exactly when it's needed).
 
 from __future__ import annotations
 
+from datetime import timedelta
+import html
 import json
 import logging
 import time
@@ -21,9 +23,13 @@ import time
 from aiohttp import web
 
 from homeassistant.components import webhook
+from homeassistant.components.http import KEY_HASS, HomeAssistantView
+from homeassistant.components.http.auth import async_sign_path
+from homeassistant.components.http.const import KEY_HASS_USER
 from homeassistant.config_entries import SOURCE_REAUTH, ConfigEntry
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
+from homeassistant.helpers.network import NoURLAvailableError, get_url
 
 from .api import RepublicApiError, RepublicAuthError, RepublicWrongAccountError
 from .const import (
@@ -104,6 +110,133 @@ def build_bookmarklet(ha_url: str, webhook_id: str) -> str:
 
 def _reply(status: int, text: str = "") -> web.Response:
     return web.Response(status=status, text=text)
+
+
+def bookmarklet_ha_url(hass: HomeAssistant) -> str:
+    """The Home Assistant address the bookmarklet sends to.
+
+    The bookmarklet runs on an HTTPS page, so it can only reach an HTTPS Home
+    Assistant URL (an http:// one is blocked as mixed content). Raises
+    NoURLAvailableError when there is none.
+    """
+    return get_url(hass, allow_internal=False, require_ssl=True, prefer_external=True)
+
+
+# --- Bookmark page: Copy button and a link to drag to the bookmarks bar -----
+
+_PAGE_PATH = f"/api/{DOMAIN}/bookmark/{{entry_id}}"
+BOOKMARK_PAGE_LINK_MINUTES = 15
+_PAGE_KEY = f"{DOMAIN}_bookmark_view"
+
+_PAGE = """<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Reconnect Republic bookmark</title>
+<style>
+:root{color-scheme:light dark;--fg:#1c1b1f;--muted:#5f5d66;--bg:#fafafa;--card:#fff;--line:#d9d7de;--accent:#03a9f4}
+@media (prefers-color-scheme:dark){:root{--fg:#e6e1e5;--muted:#aaa6b0;--bg:#111;--card:#1c1b1f;--line:#3a3840}}
+body{font:16px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;color:var(--fg);background:var(--bg);margin:0;padding:24px}
+main{max-width:640px;margin:0 auto}
+h1{font-size:22px;margin:0 0 8px}
+h2{font-size:17px;margin:0 0 8px}
+p,li{color:var(--muted)} b{color:var(--fg)}
+section{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px 18px;margin:16px 0}
+.drag{display:inline-block;padding:10px 16px;border-radius:999px;background:var(--accent);color:#fff;font-weight:600;text-decoration:none;cursor:grab}
+button{font:inherit;font-weight:600;padding:10px 18px;border-radius:999px;border:0;background:var(--accent);color:#fff;cursor:pointer}
+textarea{width:100%;box-sizing:border-box;margin-top:12px;height:96px;font:12px/1.4 ui-monospace,Menlo,monospace;color:var(--fg);background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:8px}
+#status{margin-left:10px;font-weight:600;color:var(--fg)}
+</style></head><body><main>
+<h1>Your Reconnect Republic bookmark</h1>
+<p>When Home Assistant's sign-in to Republic Services expires, sign in at
+<b>republicservices.com</b> and click this bookmark on that tab. It reconnects
+Home Assistant and tells you whether it worked.</p>
+<section><h2>On a computer: drag it to your bookmarks bar</h2>
+<p><a class="drag" id="bm" href="__BM__">Reconnect Republic</a></p>
+<p id="draghint">Drag the blue button onto your bookmarks bar. (Clicking it here does nothing.)</p></section>
+<section><h2>Or copy it</h2>
+<button id="copy" type="button">Copy bookmark</button><span id="status" role="status"></span>
+<p>Then bookmark any page, edit that bookmark, name it <b>Reconnect Republic</b>,
+and paste over its URL. On iPhone: Share, Add Bookmark, then edit it in
+Bookmarks and paste over the address.</p>
+<textarea id="code" readonly aria-label="Bookmark code">__BM__</textarea></section>
+<p>Keep this private: it contains your Home Assistant's reconnect address.</p>
+</main><script>
+(function(){
+var code=document.getElementById("code"),status=document.getElementById("status");
+function done(ok){status.textContent=ok?"Copied":"Press Cmd+C (or Ctrl+C) to copy";}
+document.getElementById("copy").addEventListener("click",function(){
+  code.focus();code.select();
+  if(navigator.clipboard&&window.isSecureContext){
+    navigator.clipboard.writeText(code.value).then(function(){done(true)},function(){done(document.execCommand("copy"))});
+  }else{done(document.execCommand("copy"));}
+});
+document.getElementById("bm").addEventListener("click",function(e){
+  e.preventDefault();document.getElementById("draghint").textContent="Drag the button onto your bookmarks bar instead of clicking it, or use Copy below.";
+});
+})();
+</script></body></html>
+"""
+
+
+def render_bookmark_page(bookmarklet: str) -> str:
+    """HTML page with the bookmarklet as a draggable link and a Copy button."""
+    return _PAGE.replace("__BM__", html.escape(bookmarklet, quote=True))
+
+
+@callback
+def async_ensure_bookmark_view(hass: HomeAssistant) -> None:
+    """Serve the bookmark page (once per Home Assistant run)."""
+    if hass.data.get(_PAGE_KEY):
+        return
+    hass.http.register_view(BookmarkPageView())
+    hass.data[_PAGE_KEY] = True
+
+
+@callback
+def async_bookmark_page_link(hass: HomeAssistant, entry: ConfigEntry) -> str:
+    """A short-lived signed link to the entry's bookmark page.
+
+    Signed for the admin who opened the Configure dialog, so the page opens in a
+    new tab without signing in again.
+    """
+    return async_sign_path(
+        hass,
+        _PAGE_PATH.format(entry_id=entry.entry_id),
+        timedelta(minutes=BOOKMARK_PAGE_LINK_MINUTES),
+    )
+
+
+class BookmarkPageView(HomeAssistantView):
+    """GET the personal bookmark page (admins only)."""
+
+    url = _PAGE_PATH
+    name = f"api:{DOMAIN}:bookmark"
+    requires_auth = True
+
+    async def get(self, request: web.Request, entry_id: str) -> web.Response:
+        hass = request.app[KEY_HASS]
+        user = request.get(KEY_HASS_USER)
+        if user is None or not user.is_admin:
+            return web.Response(status=403, text="Only an administrator can open this page.")
+        entry = hass.config_entries.async_get_entry(entry_id)
+        if entry is None or entry.domain != DOMAIN or not entry.data.get(CONF_WEBHOOK_ID):
+            return web.Response(status=404, text="Unknown Republic Services setup.")
+        try:
+            ha_url = bookmarklet_ha_url(hass)
+        except NoURLAvailableError:
+            return web.Response(
+                status=409,
+                text="Home Assistant has no HTTPS external URL. Set one under "
+                "Settings > System > Network.",
+            )
+        return web.Response(
+            text=render_bookmark_page(
+                build_bookmarklet(ha_url, entry.data[CONF_WEBHOOK_ID])
+            ),
+            content_type="text/html",
+            headers={"Cache-Control": "no-store"},
+        )
 
 
 @callback
