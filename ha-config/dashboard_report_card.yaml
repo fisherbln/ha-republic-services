@@ -1,7 +1,6 @@
 # A simple "Report missed pickup" card: four buttons, each with a confirmation
 # dialog so a mis-tap can't file a report. Works on any Lovelace dashboard with
-# no custom cards. Add it to a view (e.g. the Settings view), or let me drop it
-# onto overview-v2 via the HA connector once the integration is installed.
+# no custom cards. Add it to any view (Edit dashboard > Add card > Manual).
 #
 # Each button calls the republic_services.report_missed_pickup service. The
 # Pushover confirmation is sent by the automation (automation_report_confirmation.yaml),

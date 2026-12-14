@@ -14,8 +14,13 @@
 // your normal sign-in; this reuses that session silently).
 
 (async () => {
+  const SITE = "https://www.republicservices.com";
+  if (location.origin !== SITE) {
+    alert("Open www.republicservices.com, sign in, then run this on that tab.");
+    return;
+  }
   const CLIENT_ID = "bkJ9bYB0BG0y5gCSST5WZ62O9ZSqSAbM";
-  const REDIRECT = "https://www.republicservices.com/auth";
+  const REDIRECT = SITE + "/auth";
   const AUTH = "https://my.republicservices.com";
 
   const b64u = (buf) =>
@@ -24,7 +29,9 @@
       .replace(/\//g, "_")
       .replace(/=+$/, "");
 
-  const verifier = b64u(crypto.getRandomValues(new Uint8Array(32)));
+  const random = () => b64u(crypto.getRandomValues(new Uint8Array(32)));
+  const verifier = random();
+  const state = random(); // fresh per run; the reply must echo it
   const challenge = b64u(
     await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier))
   );
@@ -39,32 +46,32 @@
     code_challenge_method: "S256",
     prompt: "none",
     response_mode: "web_message",
-    state: "ha",
-    nonce: "ha",
+    state,
+    nonce: random(),
   });
 
+  const frame = document.createElement("iframe");
   const resp = await new Promise((resolve) => {
-    let done = false;
+    let timer;
+    function finish(d) {
+      clearTimeout(timer);
+      window.removeEventListener("message", onMsg);
+      frame.remove();
+      resolve(d);
+    }
     function onMsg(e) {
       if (e.origin !== AUTH) return;
       const d = e.data && e.data.response;
-      if (d && (d.code || d.error)) {
-        done = true;
-        window.removeEventListener("message", onMsg);
-        resolve(d);
-      }
+      if (d && d.state === state && (d.code || d.error)) finish(d);
     }
     window.addEventListener("message", onMsg);
-    const f = document.createElement("iframe");
-    f.style.display = "none";
-    f.src = AUTH + "/authorize?" + q.toString();
-    document.body.appendChild(f);
-    setTimeout(() => {
-      if (!done) {
-        window.removeEventListener("message", onMsg);
-        resolve({ error: "timeout — are you signed in to republicservices.com?" });
-      }
-    }, 10000);
+    frame.style.display = "none";
+    frame.src = AUTH + "/authorize?" + q.toString();
+    document.body.appendChild(frame);
+    timer = setTimeout(
+      () => finish({ error: "timeout - are you signed in to republicservices.com?" }),
+      10000
+    );
   });
 
   if (!resp.code) {
@@ -87,7 +94,7 @@
       redirect_uri: REDIRECT,
     }),
   });
-  const j = await r.json();
+  const j = await r.json().catch(() => ({}));
   if (!j.refresh_token) {
     alert(
       "No refresh token returned (HTTP " +

@@ -3,23 +3,29 @@
     "step": {
       "user": {
         "title": "Connect Republic Services",
-        "description": "1. Sign in at [republicservices.com](https://www.republicservices.com/account/dashboard) in a browser.\n2. On that tab, run the **Republic token** bookmarklet (see the [README](https://github.com/fisherbln/ha-republic-services#getting-a-token)).\n3. Paste the token it shows below.\n\nEach token works once. If setup fails, run the bookmarklet again for a fresh one.",
+        "description": "1. Sign in at [republicservices.com]({republic_url}) in a browser.\n2. On that tab, run the **Republic token** bookmarklet (see the [README]({docs_url})).\n3. Paste the token it shows below.\n\nEach token works once. If setup fails, run the bookmarklet again for a fresh one.",
         "data": {
           "refresh_token": "Refresh token"
+        },
+        "data_description": {
+          "refresh_token": "The long token the Republic token bookmarklet shows. It works once."
         }
       },
       "reauth_confirm": {
         "title": "Reconnect Republic Services",
-        "description": "Home Assistant's sign-in to Republic Services has expired, so missed-pickup reports can't be filed.\n\n**Quickest:** sign in at [republicservices.com](https://www.republicservices.com/account/dashboard) and click your **Reconnect** bookmark. This prompt closes by itself and you get a notification. (No bookmark yet? It's on this integration's **Configure** page.)\n\n**Or by hand:** run the Republic token bookmarklet on that tab and paste the token below.",
+        "description": "Home Assistant's sign-in to Republic Services has expired, so missed-pickup reports can't be filed.\n\n**Quickest:** sign in at [republicservices.com]({republic_url}) and click your **Reconnect** bookmark. This prompt closes by itself and you get a notification. (No bookmark yet? It's on this integration's **Configure** page.)\n\n**Or by hand:** run the Republic token bookmarklet on that tab and paste the token below.",
         "data": {
           "refresh_token": "Refresh token"
+        },
+        "data_description": {
+          "refresh_token": "A fresh token from the Republic token bookmarklet."
         }
       }
     },
     "error": {
       "invalid_auth": "Republic rejected that token. Tokens work once: run the bookmarklet again and paste the new one.",
       "cannot_connect": "Signed in, but couldn't read your account from Republic Services. Try again in a few minutes with a fresh token.",
-      "wrong_account": "That token is for a different Republic Services account than the one set up here."
+      "wrong_account": "That sign-in can't see the Republic Services account set up here. Sign in to republicservices.com with the login you used for this integration."
     },
     "abort": {
       "already_configured": "This Republic Services account is already set up.",
@@ -29,7 +35,7 @@
   "issues": {
     "auth_expired": {
       "title": "Republic Services sign-in expired",
-      "description": "Home Assistant can no longer sign in to Republic Services for **{entry_title}**, so missed-pickup reports can't be filed.\n\n**Quickest:** sign in at [republicservices.com](https://www.republicservices.com/account/dashboard) and click your **Reconnect** bookmark. Everything else happens on its own, and you get a notification.\n\n**No bookmark yet?** Open **Settings → Devices & services → Republic Services → Configure** and save the one shown there.\n\n**Or by hand:** run the Republic token bookmarklet on the republicservices.com tab, then choose **Reconfigure** on the Republic Services prompt and paste the token.\n\nThis message clears itself once the integration reconnects."
+      "description": "Home Assistant can no longer sign in to Republic Services for **{entry_title}**, so missed-pickup reports can't be filed.\n\n**Quickest:** sign in at [republicservices.com]({republic_url}) and click your **Reconnect** bookmark. Everything else happens on its own, and you get a notification.\n\n**No bookmark yet?** Open **Settings → Devices & services → Republic Services → Configure** and save the one shown there.\n\n**Or by hand:** run the Republic token bookmarklet on the republicservices.com tab, then choose **Reconfigure** on the Republic Services prompt and paste the token.\n\nThis message clears itself once the integration reconnects."
     }
   },
   "services": {
@@ -52,7 +58,17 @@
     "step": {
       "init": {
         "title": "Your Reconnect bookmark",
-        "description": "When the Republic Services sign-in expires, this bookmark reconnects Home Assistant in one click.\n\n**Save it once (on your computer):**\n1. Bookmark any page, then edit the bookmark.\n2. Name it **Reconnect Republic** and replace its URL with everything in the box below (it starts with `javascript:`).\n\n**To reconnect:** sign in at [republicservices.com](https://www.republicservices.com/account/dashboard), then click the bookmark on that tab. It sends a fresh sign-in to {ha_url}, and you get a notification when it's done.\n\nKeep this private: it contains your Home Assistant's reconnect address.\n\n```\n{bookmarklet}\n```"
+        "description": "When the Republic Services sign-in expires, this bookmark reconnects Home Assistant in one click.\n\n**Save it once (on your computer):**\n1. Bookmark any page, then edit the bookmark.\n2. Name it **Reconnect Republic** and replace its URL with everything in the box below (it starts with `javascript:`).\n\n**To reconnect:** sign in at [republicservices.com]({republic_url}), then click the bookmark on that tab. It sends a fresh sign-in to {ha_url} and pops up a message saying whether it worked. You also get a notification.\n\nKeep this private: it contains your Home Assistant's reconnect address.\n\n```\n{bookmarklet}\n```\n\nThink someone else has this bookmark? Tick **Make a new reconnect address** and submit: the old bookmark stops working and you get a new one.",
+        "data": {
+          "regenerate": "Make a new reconnect address"
+        },
+        "data_description": {
+          "regenerate": "The current bookmark stops working. Only needed if it may have been shared."
+        }
+      },
+      "regenerated": {
+        "title": "Your new Reconnect bookmark",
+        "description": "The old reconnect address is gone, so the old bookmark no longer works. Replace its URL with everything in the box below (it starts with `javascript:`).\n\nKeep this private: it contains your Home Assistant's reconnect address.\n\n```\n{bookmarklet}\n```"
       }
     },
     "abort": {

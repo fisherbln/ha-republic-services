@@ -16,13 +16,36 @@ from homeassistant.config_entries import (
 from homeassistant.core import callback
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.network import NoURLAvailableError, get_url
+from homeassistant.helpers.selector import (
+    BooleanSelector,
+    TextSelector,
+    TextSelectorConfig,
+    TextSelectorType,
+)
 
-from .api import RepublicApiError, RepublicAuthError
-from .const import CONF_ACCOUNT_ID, CONF_REFRESH_TOKEN, CONF_WEBHOOK_ID, DOMAIN
+from .api import RepublicApiError, RepublicAuthError, RepublicWrongAccountError
+from .const import (
+    CONF_ACCOUNT_ID,
+    CONF_REFRESH_TOKEN,
+    CONF_SITE_ID,
+    CONF_WEBHOOK_ID,
+    DOMAIN,
+    UI_LINKS,
+)
 from .discovery import async_discover
-from .reconnect import build_bookmarklet
+from .reconnect import async_regenerate_webhook, build_bookmarklet
 
 _LOGGER = logging.getLogger(__name__)
+
+# Tokens are pasted into a password box so they aren't left on screen.
+TOKEN_SCHEMA = vol.Schema(
+    {
+        vol.Required(CONF_REFRESH_TOKEN): TextSelector(
+            TextSelectorConfig(type=TextSelectorType.PASSWORD)
+        )
+    }
+)
+CONF_REGENERATE = "regenerate"
 
 
 class RepublicConfigFlow(ConfigFlow, domain=DOMAIN):
@@ -59,8 +82,9 @@ class RepublicConfigFlow(ConfigFlow, domain=DOMAIN):
 
         return self.async_show_form(
             step_id="user",
-            data_schema=vol.Schema({vol.Required(CONF_REFRESH_TOKEN): str}),
+            data_schema=TOKEN_SCHEMA,
             errors=errors,
+            description_placeholders=UI_LINKS,
         )
 
     async def async_step_reauth(
@@ -76,36 +100,73 @@ class RepublicConfigFlow(ConfigFlow, domain=DOMAIN):
         if user_input is not None:
             session = async_get_clientsession(self.hass)
             token = user_input[CONF_REFRESH_TOKEN].strip()
+            verified: list[str] = []
+
+            async def _keep(rotated: str) -> None:
+                verified.append(rotated)
+
             try:
-                rotated, data = await async_discover(session, token)
+                rotated, data = await async_discover(
+                    session,
+                    token,
+                    expected_account_id=str(entry.data[CONF_ACCOUNT_ID]),
+                    expected_site_id=entry.data.get(CONF_SITE_ID),
+                    on_account_verified=_keep,
+                )
             except RepublicAuthError:
                 errors["base"] = "invalid_auth"
+            except RepublicWrongAccountError:
+                errors["base"] = "wrong_account"
             except RepublicApiError as err:
-                _LOGGER.warning("Republic Services re-auth failed: %s", err)
-                errors["base"] = "cannot_connect"
-            else:
-                if str(data[CONF_ACCOUNT_ID]) != str(entry.data[CONF_ACCOUNT_ID]):
-                    errors["base"] = "wrong_account"
+                if not verified:
+                    _LOGGER.warning("Republic Services re-auth failed: %s", err)
+                    errors["base"] = "cannot_connect"
                 else:
+                    # The token works for this account; only the cart refresh
+                    # failed. Save the token (it's single-use) and keep the carts.
+                    _LOGGER.warning(
+                        "Republic Services re-auth: kept the new sign-in, but the "
+                        "cart list couldn't be refreshed (%s)",
+                        err,
+                    )
                     return self.async_update_reload_and_abort(
                         entry,
-                        data={**entry.data, **data, CONF_REFRESH_TOKEN: rotated},
+                        data={**entry.data, CONF_REFRESH_TOKEN: verified[-1]},
                     )
+            else:
+                return self.async_update_reload_and_abort(
+                    entry,
+                    data={**entry.data, **data, CONF_REFRESH_TOKEN: rotated},
+                )
 
         return self.async_show_form(
             step_id="reauth_confirm",
-            data_schema=vol.Schema({vol.Required(CONF_REFRESH_TOKEN): str}),
+            data_schema=TOKEN_SCHEMA,
             errors=errors,
+            description_placeholders=UI_LINKS,
         )
 
 
 class RepublicOptionsFlow(OptionsFlow):
-    """'Configure' page: shows this install's personal Reconnect bookmarklet."""
+    """'Configure' page: this install's personal Reconnect bookmarklet."""
+
+    def _ha_url(self) -> str:
+        # The bookmarklet runs on an HTTPS page, so it can only reach an HTTPS
+        # Home Assistant URL (an http:// one is blocked as mixed content).
+        return get_url(
+            self.hass,
+            allow_internal=False,
+            require_ssl=True,
+            prefer_external=True,
+        )
 
     async def async_step_init(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
         if user_input is not None:
+            if user_input.get(CONF_REGENERATE):
+                async_regenerate_webhook(self.hass, self.config_entry)
+                return await self.async_step_regenerated()
             return self.async_create_entry(data=dict(self.config_entry.options))
 
         webhook_id = self.config_entry.data.get(CONF_WEBHOOK_ID)
@@ -113,22 +174,39 @@ class RepublicOptionsFlow(OptionsFlow):
             # Set up at the next start; nothing to show yet.
             return self.async_abort(reason="not_ready")
         try:
-            # The bookmarklet runs on an HTTPS page, so it can only reach an
-            # HTTPS Home Assistant URL (an http:// one is blocked as mixed content).
-            ha_url = get_url(
-                self.hass,
-                allow_internal=False,
-                require_ssl=True,
-                prefer_external=True,
-            )
+            ha_url = self._ha_url()
         except NoURLAvailableError:
             return self.async_abort(reason="no_url")
 
         return self.async_show_form(
             step_id="init",
-            data_schema=vol.Schema({}),
+            data_schema=vol.Schema(
+                {vol.Optional(CONF_REGENERATE, default=False): BooleanSelector()}
+            ),
             description_placeholders={
                 "bookmarklet": build_bookmarklet(ha_url, webhook_id),
+                "ha_url": ha_url,
+                **UI_LINKS,
+            },
+        )
+
+    async def async_step_regenerated(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Show the bookmarklet for the new address."""
+        if user_input is not None:
+            return self.async_create_entry(data=dict(self.config_entry.options))
+        try:
+            ha_url = self._ha_url()
+        except NoURLAvailableError:
+            return self.async_abort(reason="no_url")
+        return self.async_show_form(
+            step_id="regenerated",
+            data_schema=vol.Schema({}),
+            description_placeholders={
+                "bookmarklet": build_bookmarklet(
+                    ha_url, self.config_entry.data[CONF_WEBHOOK_ID]
+                ),
                 "ha_url": ha_url,
             },
         )

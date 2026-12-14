@@ -13,7 +13,10 @@ bootstrap/
   republic_token_bookmarklet.txt         the same, minified as a javascript: bookmarklet
 ha-config/
   automation_report_confirmation.yaml    Pushover confirmation when a report is filed
+  automation_reconnect_result.yaml       Pushover with the outcome of the Reconnect bookmark
+  automation_sign_in_lost.yaml           Pushover when the sign-in dies
   dashboard_report_card.yaml             four cart buttons with a confirm dialog
+tests/                                   end-to-end tests against a fake Republic API
 ```
 
 ## How the sign-in works (and why the bootstrap step exists)
@@ -33,16 +36,23 @@ and you just run the bootstrap again.
 
 ## Install
 
-1. **Copy the integration** onto the HA box:
-   `custom_components/republic_services/` → `/config/custom_components/republic_services/`
-   (via Studio Code Server, Samba, or your usual route).
-2. **Restart Home Assistant.**
+1. **Add the repository to HACS:** HACS → ⋮ → **Custom repositories** →
+   paste `https://github.com/fisherbln/ha-republic-services`, type
+   **Integration** → Add.
+2. **Download** *Republic Services* in HACS, then **restart Home Assistant**.
 3. **Get a refresh token** (see [Getting a token](#getting-a-token)).
-4. **Add the integration:** Settings → Devices & Services → Add Integration →
+4. **Add the integration:** Settings → Devices & services → Add integration →
    *Republic Services* → paste the refresh token.
-   It discovers your account, site and carts automatically.
-5. **Add the confirmation automation** (`ha-config/automation_report_confirmation.yaml`)
-   and **the dashboard card** (`ha-config/dashboard_report_card.yaml`).
+   It finds your account, site and carts on its own. If your login can see
+   several accounts, it uses the first one with residential carts; after that,
+   re-authenticating always stays on that same account.
+5. **Save your Reconnect bookmark** from the integration's **Configure** page
+   (see [One-click reconnect](#one-click-reconnect-recommended)).
+6. **Optional:** add the confirmation automation
+   (`ha-config/automation_report_confirmation.yaml`) and the dashboard card
+   (`ha-config/dashboard_report_card.yaml`).
+
+Updates arrive through HACS like any other custom integration.
 
 ## Getting a token
 
@@ -80,9 +90,11 @@ once. Then reconnecting is:
 2. Click the bookmark on that tab.
 
 The bookmarklet signs in silently (no captcha, since you just signed in), sends
-the fresh token to Home Assistant's webhook, and Home Assistant checks it
-belongs to the **same Republic account**, swaps it in, closes the re-auth
-prompt, clears the repair and reloads. It fires
+the fresh token to Home Assistant's webhook, and Home Assistant checks it can
+see the **same Republic account**, swaps it in, closes the re-auth prompt,
+clears the repair and reloads. A message on the page then says whether it
+worked, or why not (wrong account, rejected sign-in, out-of-date bookmark,
+Republic unreachable). It fires
 `republic_services_reconnected` on success and
 `republic_services_reconnect_failed` (with `reason`: `rejected`,
 `wrong_account`, `cannot_connect`, `no_token`) otherwise, so an automation can
@@ -91,9 +103,13 @@ notify you either way (`ha-config/automation_reconnect_result.yaml`).
 Notes:
 - It needs an **HTTPS external URL** (Settings → System → Network); a page on
   republicservices.com can't send to an `http://` address.
-- The webhook accepts only POSTs, ignores repeats within 10 seconds, and never
-  stores a token for a different account. Treat the bookmarklet like a
-  password: it contains the reconnect address.
+- The webhook accepts only POSTs, ignores repeats within 10 seconds, ignores a
+  disabled integration, and never stores a token for a different account.
+  Treat the bookmarklet like a password: it contains the reconnect address.
+  If it may have leaked, tick **Make a new reconnect address** on the
+  Configure page; the old bookmark stops working and you get a new one.
+- Each sign-in uses its own random state and nonce, and the bookmarklet only
+  runs on `https://www.republicservices.com`.
 - It works in desktop browsers. iPhone Safari can run bookmarklets, but saving
   one there is fiddly.
 
@@ -142,6 +158,9 @@ End-to-end tests run the real setup, webhook, re-auth and Configure flows agains
 a fake Republic API:
 
 ```sh
-python3 -m venv .venv && .venv/bin/pip install -r requirements_test.txt
+python3.13 -m venv .venv && .venv/bin/pip install -r requirements_test.txt
 .venv/bin/python -m pytest tests -q
 ```
+
+GitHub Actions runs these tests plus Home Assistant's `hassfest` and the HACS
+validator on every push and pull request, and weekly.

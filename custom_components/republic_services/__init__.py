@@ -113,8 +113,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
 
 async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
-    """Deleting the integration also removes its reconnect webhook."""
+    """Deleting the integration also removes its webhook and any repair."""
     async_remove_webhook(hass, entry)
+    async_clear_auth_issue(hass, entry)
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
@@ -189,7 +190,7 @@ def _async_register_services(hass: HomeAssistant) -> None:
                     (s for s in sites if s.get("siteId") == entry.data[CONF_SITE_ID]),
                     sites[0] if sites else {},
                 )
-                contact = user.get("contact", {})
+                contact = user.get("contact") or {}
                 po_number = (
                     f"{contact.get('firstName', '')} "
                     f"{contact.get('lastName', '')}"
@@ -198,7 +199,7 @@ def _async_register_services(hass: HomeAssistant) -> None:
                 result = await api.async_report_missed_pickup(
                     account_id=entry.data[CONF_ACCOUNT_ID],
                     site_id=entry.data[CONF_SITE_ID],
-                    site_address=site.get("siteAddress", {}),
+                    site_address=site.get("siteAddress") or {},
                     container_id=container_id,
                     info_pro_container_id=cart[CART_INFOPRO_ID],
                     product_description=cart[CART_PRODUCT_DESC],

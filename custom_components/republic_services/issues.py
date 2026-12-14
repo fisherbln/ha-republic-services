@@ -8,14 +8,9 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import issue_registry as ir
 
-from .const import DOMAIN
+from .const import DOMAIN, REAUTH_DOCS_URL, UI_LINKS
 
 _LOGGER = logging.getLogger(__name__)
-
-REAUTH_DOCS_URL = (
-    "https://github.com/fisherbln/ha-republic-services#re-authenticating"
-)
-
 
 def _issue_id(entry: ConfigEntry) -> str:
     return f"auth_expired_{entry.entry_id}"
@@ -39,7 +34,7 @@ def async_raise_auth_issue(
         is_persistent=False,
         severity=ir.IssueSeverity.ERROR,
         translation_key="auth_expired",
-        translation_placeholders={"entry_title": entry.title},
+        translation_placeholders={"entry_title": entry.title, **UI_LINKS},
         learn_more_url=REAUTH_DOCS_URL,
     )
 

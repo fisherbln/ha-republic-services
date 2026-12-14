@@ -15,9 +15,8 @@ import aiohttp
 from .const import (
     ACCESS_TOKEN_MIN_REMAINING,
     API_BASE,
-    AUDIENCE,
     CLIENT_ID,
-    REDIRECT_URI,
+    REQUEST_TIMEOUT_SECONDS,
     REQUEST_TYPE_MISSED_PICKUP,
     TOKEN_URL,
     USER_AGENT,
@@ -36,6 +35,32 @@ class RepublicAuthError(Exception):
 
 class RepublicApiError(Exception):
     """Raised for non-auth API failures (network, 4xx/5xx on data calls)."""
+
+
+class RepublicWrongAccountError(RepublicApiError):
+    """The token works, but its login can't see the expected account."""
+
+
+_TIMEOUT = aiohttp.ClientTimeout(total=REQUEST_TIMEOUT_SECONDS)
+
+
+def _parse_json(text: str, what: str) -> Any:
+    """Decode a JSON body; anything else (an HTML error page) is an API error."""
+    if not text:
+        return {}
+    try:
+        return json.loads(text)
+    except ValueError as err:
+        raise RepublicApiError(
+            f"{what} returned something that isn't JSON: {text[:120]!r}"
+        ) from err
+
+
+def _unwrap(data: Any) -> Any:
+    """Republic wraps most payloads in {"data": ...}."""
+    if isinstance(data, dict) and "data" in data:
+        return data["data"]
+    return data
 
 
 def _decode_jwt_exp(token: str) -> float | None:
@@ -110,11 +135,14 @@ class RepublicAuth:
                 TOKEN_URL,
                 json=body,
                 headers={"Content-Type": "application/json", "User-Agent": USER_AGENT},
+                timeout=_TIMEOUT,
             ) as resp:
                 text = await resp.text()
                 try:
                     data = json.loads(text)
-                except json.JSONDecodeError:
+                except ValueError:
+                    data = {}
+                if not isinstance(data, dict):
                     data = {}
                 if resp.status != 200 or "access_token" not in data:
                     error = data.get("error", "")
@@ -132,9 +160,11 @@ class RepublicAuth:
                     raise RepublicApiError(
                         f"Token refresh failed (HTTP {resp.status}): {text[:200]}"
                     )
-        except aiohttp.ClientError as err:
-            # A network blip is not a dead token; surface as transient.
-            raise RepublicApiError(f"Token refresh network error: {err}") from err
+        except (aiohttp.ClientError, TimeoutError) as err:
+            # A network blip or timeout is not a dead token; surface as transient.
+            raise RepublicApiError(
+                f"Token refresh network error: {err or type(err).__name__}"
+            ) from err
 
         self._access_token = data["access_token"]
         self._access_exp = _decode_jwt_exp(self._access_token) or (
@@ -175,36 +205,42 @@ class RepublicApi:
         self, method: str, path: str, *, json_body: Any | None = None
     ) -> Any:
         url = path if path.startswith("http") else f"{API_BASE}{path}"
+        what = f"{method} {path}"
         try:
             async with self._session.request(
-                method, url, headers=await self._headers(), json=json_body
+                method,
+                url,
+                headers=await self._headers(),
+                json=json_body,
+                timeout=_TIMEOUT,
             ) as resp:
-                text = await resp.text()
-                if resp.status == 401:
-                    # Token might have just expired mid-flight; one forced retry.
-                    await self._auth.async_get_access_token(force=True)
-                    async with self._session.request(
-                        method, url, headers=await self._headers(), json=json_body
-                    ) as resp2:
-                        text = await resp2.text()
-                        if resp2.status >= 400:
-                            raise RepublicApiError(
-                                f"{method} {path} -> HTTP {resp2.status}: {text[:300]}"
-                            )
-                        return json.loads(text) if text else {}
-                if resp.status >= 400:
-                    raise RepublicApiError(
-                        f"{method} {path} -> HTTP {resp.status}: {text[:300]}"
-                    )
-                return json.loads(text) if text else {}
-        except aiohttp.ClientError as err:
-            raise RepublicApiError(f"{method} {path} network error: {err}") from err
+                status, text = resp.status, await resp.text()
+            if status == 401:
+                # Token might have just expired mid-flight; one forced retry.
+                await self._auth.async_get_access_token(force=True)
+                async with self._session.request(
+                    method,
+                    url,
+                    headers=await self._headers(),
+                    json=json_body,
+                    timeout=_TIMEOUT,
+                ) as resp:
+                    status, text = resp.status, await resp.text()
+        except (aiohttp.ClientError, TimeoutError) as err:
+            raise RepublicApiError(
+                f"{what} network error: {err or type(err).__name__}"
+            ) from err
+        if status >= 400:
+            raise RepublicApiError(f"{what} -> HTTP {status}: {text[:300]}")
+        return _parse_json(text, what)
 
     # --- Account discovery (used by the config flow) -----------------------
 
     async def async_get_user(self) -> dict[str, Any]:
-        data = await self._request("GET", "/api/v2/mr/users/default?refresh=false")
-        return data.get("data", data)
+        data = _unwrap(
+            await self._request("GET", "/api/v2/mr/users/default?refresh=false")
+        )
+        return data if isinstance(data, dict) else {}
 
     async def async_get_sites(self, account_id: str) -> list[dict[str, Any]]:
         data = await self._request(
@@ -212,7 +248,7 @@ class RepublicApi:
             f"/api/v1/mr/accounts/{account_id}/sites"
             "?pageNumber=1&pageSize=1000&refresh=false",
         )
-        payload = data.get("data", data)
+        payload = _unwrap(data)
         if isinstance(payload, dict) and "sites" in payload:
             return payload["sites"]
         return payload if isinstance(payload, list) else []
@@ -231,7 +267,7 @@ class RepublicApi:
             f"/api/v2/mr/accounts/{account_id}/sites/{site_id}/containers",
             json_body={"containerStatus": "Open", "refresh": False, "includeDetails": True},
         )
-        payload = data.get("data", data)
+        payload = _unwrap(data)
         return payload if isinstance(payload, list) else []
 
     # --- Pickup data (no auth strictly required, but we send it) -----------
@@ -248,8 +284,11 @@ class RepublicApi:
                 "refresh": True,
             },
         )
-        payload = data.get("data", {})
-        return payload.get("serviceHistory", []) if isinstance(payload, dict) else []
+        payload = _unwrap(data)
+        if not isinstance(payload, dict):
+            return []
+        history = payload.get("serviceHistory")
+        return history if isinstance(history, list) else []
 
     # --- The point of the whole thing --------------------------------------
 
@@ -295,4 +334,5 @@ class RepublicApi:
             f"/api/v1/mr/accounts/{account_id}/create-case",
             json_body=payload,
         )
-        return data.get("data", data)
+        result = _unwrap(data)
+        return result if isinstance(result, dict) else {"response": result}

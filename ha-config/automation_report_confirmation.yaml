@@ -1,16 +1,16 @@
-# Pushover confirmation whenever a missed-pickup report is filed — by a
-# dashboard button now, or by a future LoRa cart sensor later. Paste into an
-# automation (Settings → Automations → ⋮ → Edit in YAML), or add to
-# automations.yaml.
+# Pushover confirmation whenever a missed-pickup report is filed, whether from a
+# dashboard button or an automation (e.g. a cart sensor). Paste into a new
+# automation (Settings > Automations > ⋮ > Edit in YAML), or add to
+# automations.yaml. Swap notify.pushover for your own notifier.
 alias: Republic Services - missed pickup filed
-id: republic_services_report_filed_notify
+description: Push the confirmation when a missed-pickup report is filed.
 mode: queued
-trigger:
-  - platform: event
+triggers:
+  - trigger: event
     event_type: republic_services_report_filed
-condition: []
-action:
-  - service: notify.pushover
+conditions: []
+actions:
+  - action: notify.pushover
     data:
       title: "Trash: missed pickup reported"
       message: >-

@@ -36,6 +36,7 @@ class RepublicCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
         super().__init__(
             hass,
             _LOGGER,
+            config_entry=entry,
             name=DOMAIN,
             update_interval=timedelta(hours=COORDINATOR_INTERVAL_HOURS),
         )
@@ -47,6 +48,15 @@ class RepublicCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
         return self.entry.data.get(CONF_CARTS, [])
 
     async def _async_update_data(self) -> dict[str, dict[str, Any]]:
+        try:
+            return await self._async_fetch()
+        except RepublicAuthError as err:
+            # The sign-in died (on any call, history included): show the repair
+            # and let Home Assistant open the re-auth prompt.
+            async_raise_auth_issue(self.hass, self.entry, str(err))
+            raise ConfigEntryAuthFailed(str(err)) from err
+
+    async def _async_fetch(self) -> dict[str, dict[str, Any]]:
         account_id = self.entry.data[CONF_ACCOUNT_ID]
         site_id = self.entry.data[CONF_SITE_ID]
         try:
@@ -54,13 +64,14 @@ class RepublicCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
             # the rotating refresh-token family alive. Container records carry
             # nextServiceDays for every cart.
             containers = await self.api.async_get_containers(account_id, site_id)
-        except RepublicAuthError as err:
-            async_raise_auth_issue(self.hass, self.entry, str(err))
-            raise ConfigEntryAuthFailed(str(err)) from err
+        except RepublicAuthError:
+            raise
         except RepublicApiError as err:
             raise UpdateFailed(str(err)) from err
 
-        by_container = {c.get("infoProContainerId"): c for c in containers}
+        by_container = {
+            c.get("infoProContainerId"): c for c in containers if isinstance(c, dict)
+        }
         result: dict[str, dict[str, Any]] = {}
         for cart in self.carts:
             info_pro = cart[CART_INFOPRO_ID]
@@ -70,17 +81,26 @@ class RepublicCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
                 CART_NEXT_SERVICE: next_days[0] if next_days else None,
                 "route_suspended": any(
                     rd.get("isRouteSuspended")
-                    for rd in profile.get("routeDetails", [])
+                    for rd in profile.get("routeDetails") or []
+                    if isinstance(rd, dict)
                 ),
             }
-            # Latest serviced date, best-effort (don't fail the whole update).
+            # Latest serviced date, best-effort: a failed history call doesn't
+            # fail the update. A dead sign-in (RepublicAuthError) still does.
             try:
                 history = await self.api.async_get_service_history(info_pro)
-                serviced = [h for h in history if h.get("status") == "SERVICED"]
+            except RepublicAuthError:
+                raise
+            except RepublicApiError as err:
+                _LOGGER.debug("Service history for %s unavailable: %s", info_pro, err)
+            else:
+                serviced = [
+                    h
+                    for h in history
+                    if isinstance(h, dict) and h.get("status") == "SERVICED"
+                ]
                 if serviced:
                     entry["last_serviced"] = serviced[0].get("routeDate")
                     entry["last_route_status"] = serviced[0].get("routeStatus")
-            except RepublicApiError:
-                pass
             result[cart[CART_CONTAINER_ID]] = entry
         return result

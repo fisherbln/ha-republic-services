@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
+from collections.abc import Awaitable, Callable
 from typing import Any
 
 import aiohttp
 
-from .api import RepublicApi, RepublicApiError, RepublicAuth
+from .api import RepublicApi, RepublicApiError, RepublicAuth, RepublicWrongAccountError
 from .const import (
     CART_CONTAINER_ID,
     CART_INFOPRO_ID,
@@ -35,12 +36,23 @@ def _friendly_name(product_description: str) -> str:
 
 
 async def async_discover(
-    session: aiohttp.ClientSession, refresh_token: str
+    session: aiohttp.ClientSession,
+    refresh_token: str,
+    *,
+    expected_account_id: str | None = None,
+    expected_site_id: str | None = None,
+    on_account_verified: Callable[[str], Awaitable[None]] | None = None,
 ) -> tuple[str, dict[str, Any]]:
     """Sign in with the token and find the account that has residential carts.
 
     The token is single-use: signing in rotates it, so the caller must store the
     returned token, not the one it passed in.
+
+    When re-connecting an existing entry, pass ``expected_account_id``: only that
+    account is used (a login can see several), and it must be on the login, or
+    RepublicWrongAccountError is raised. ``on_account_verified`` is then called
+    with the rotated token as soon as the account checks out, before the slower
+    site and cart lookups, so a later failure can't lose a working token.
 
     Returns (rotated_refresh_token, entry_data_without_the_token).
     Raises RepublicAuthError if Republic rejects the token, RepublicApiError
@@ -55,16 +67,29 @@ async def async_discover(
     api = RepublicApi(session, auth)
 
     user = await api.async_get_user()
-    accounts = user.get("accounts") or []
+    account_ids = [
+        str(a["accountId"])
+        for a in user.get("accounts") or []
+        if isinstance(a, dict) and a.get("accountId")
+    ]
+
+    if expected_account_id is not None:
+        if str(expected_account_id) not in account_ids:
+            raise RepublicWrongAccountError(
+                "That sign-in can't see the Republic Services account set up here."
+            )
+        account_ids = [str(expected_account_id)]
+        if on_account_verified is not None:
+            await on_account_verified(auth.refresh_token)
 
     chosen_account = None
     chosen_site: dict[str, Any] | None = None
     carts: list[dict[str, Any]] = []
-    for account in accounts:
-        account_id = account.get("accountId")
-        if not account_id:
-            continue
-        sites = await api.async_get_sites(account_id)
+    for account_id in account_ids:
+        sites = [s for s in await api.async_get_sites(account_id) if isinstance(s, dict)]
+        if expected_site_id is not None:
+            # Look at the site already set up first.
+            sites.sort(key=lambda s: str(s.get("siteId")) != str(expected_site_id))
         for site in sites:
             site_id = site.get("siteId")
             if not site_id:
@@ -73,7 +98,8 @@ async def async_discover(
             residential = [
                 c
                 for c in containers
-                if (c.get("containerCategory") or "").lower() == "residential"
+                if isinstance(c, dict)
+                and (c.get("containerCategory") or "").lower() == "residential"
                 and c.get("containerId")
                 and c.get("infoProContainerId")
             ]
@@ -109,7 +135,7 @@ async def async_discover(
         else:
             seen[base] = 1
 
-    addr = chosen_site.get("siteAddress", {})
+    addr = chosen_site.get("siteAddress") or {}
     data = {
         CONF_ACCOUNT_ID: chosen_account,
         CONF_SITE_ID: chosen_site.get("siteId"),

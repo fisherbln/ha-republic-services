@@ -32,6 +32,8 @@ ACCESS_TOKEN_MIN_REMAINING = 300
 KEEPALIVE_INTERVAL_HOURS = 12
 # How often the coordinator refreshes pickup data.
 COORDINATOR_INTERVAL_HOURS = 6
+# Give up on any single call to Republic after this long.
+REQUEST_TIMEOUT_SECONDS = 30
 
 # --- Config entry keys -----------------------------------------------------
 CONF_REFRESH_TOKEN = "refresh_token"
@@ -69,3 +71,11 @@ EVENT_RECONNECT_FAILED = "republic_services_reconnect_failed"
 WEBHOOK_MIN_INTERVAL_SECONDS = 10
 
 REQUEST_TYPE_MISSED_PICKUP = "missed-pickup"
+
+# Links shown in the UI text (passed as placeholders; hassfest keeps URLs out of
+# strings.json).
+REPUBLIC_SIGN_IN_URL = "https://www.republicservices.com/account/dashboard"
+DOCS_URL = "https://github.com/fisherbln/ha-republic-services"
+TOKEN_DOCS_URL = f"{DOCS_URL}#getting-a-token"
+REAUTH_DOCS_URL = f"{DOCS_URL}#re-authenticating"
+UI_LINKS = {"republic_url": REPUBLIC_SIGN_IN_URL, "docs_url": TOKEN_DOCS_URL}

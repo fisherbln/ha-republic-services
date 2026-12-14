@@ -3,8 +3,9 @@
 Flow: you sign in at republicservices.com and click your "Reconnect" bookmark.
 The bookmarklet mints a refresh token in that tab (silent sign-in, so no
 captcha) and POSTs it to this integration's webhook. The handler checks that the
-token belongs to the same Republic account, swaps it in, closes any pending
-re-auth prompt and reloads the integration.
+token can see the same Republic account, swaps it in, closes any pending
+re-auth prompt, reloads the integration, and answers with a status code the
+bookmarklet turns into a plain message.
 
 The webhook is registered BEFORE the integration signs in and is NOT removed
 when setup fails, so it still works when the old sign-in is already dead at
@@ -24,11 +25,12 @@ from homeassistant.config_entries import SOURCE_REAUTH, ConfigEntry
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
-from .api import RepublicApiError, RepublicAuthError
+from .api import RepublicApiError, RepublicAuthError, RepublicWrongAccountError
 from .const import (
     CLIENT_ID,
     CONF_ACCOUNT_ID,
     CONF_REFRESH_TOKEN,
+    CONF_SITE_ID,
     CONF_WEBHOOK_ID,
     DOMAIN,
     EVENT_RECONNECT_FAILED,
@@ -42,35 +44,54 @@ _LOGGER = logging.getLogger(__name__)
 _REGISTERED_KEY = f"{DOMAIN}_webhooks"
 _LAST_ATTEMPT: dict[str, float] = {}
 
-# Minified bookmarklet. __HA__ / __WH__ / __CID__ are filled in per install.
-# It must run on www.republicservices.com: the silent sign-in answers only to
-# that origin.
-_BOOKMARKLET = (
-    'javascript:(async()=>{const HA="__HA__",WH="__WH__";'
-    'if(location.hostname!=="www.republicservices.com"){alert("Open www.republicservices.com, '
-    'sign in, then click this bookmark on that tab.");return}'
-    'const C="__CID__",R="https://www.republicservices.com/auth",A="https://my.republicservices.com",'
-    'u=b=>btoa(String.fromCharCode(...new Uint8Array(b))).replace(/\\+/g,"-").replace(/\\//g,"_").replace(/=+$/,""),'
-    'v=u(crypto.getRandomValues(new Uint8Array(32))),'
-    'h=u(await crypto.subtle.digest("SHA-256",new TextEncoder().encode(v))),'
-    'q=new URLSearchParams({client_id:C,response_type:"code",redirect_uri:R,audience:"https://rscom-rsa",'
-    'scope:"openid profile email offline_access",code_challenge:h,code_challenge_method:"S256",'
-    'prompt:"none",response_mode:"web_message",state:"ha",nonce:"ha"}),'
-    'p=await new Promise(res=>{let d=0;function m(e){if(e.origin!==A)return;const x=e.data&&e.data.response;'
-    'if(x&&(x.code||x.error)){d=1;window.removeEventListener("message",m);res(x)}}'
-    'window.addEventListener("message",m);const f=document.createElement("iframe");f.style.display="none";'
-    'f.src=A+"/authorize?"+q.toString();document.body.appendChild(f);'
-    'setTimeout(()=>{if(!d){window.removeEventListener("message",m);res({error:"timeout"})}},1e4)});'
-    'if(!p.code){alert("You are not signed in to Republic Services on this tab. Sign in, then click the bookmark again.");return}'
-    'const r=await fetch(A+"/oauth/token",{method:"POST",headers:{"Content-Type":"application/json"},'
-    'body:JSON.stringify({grant_type:"authorization_code",client_id:C,code:p.code,code_verifier:v,redirect_uri:R})}),'
-    'j=await r.json();if(!j.refresh_token){alert("Republic did not return a token (HTTP "+r.status+"). Try again in a minute.");return}'
-    'try{await fetch(HA+"/api/webhook/"+WH,{method:"POST",mode:"no-cors",headers:{"Content-Type":"text/plain"},'
-    'body:JSON.stringify({refresh_token:j.refresh_token})})}'
-    'catch(e){alert("Could not reach Home Assistant at "+HA+". Are you online?");return}'
-    'alert("Sent to Home Assistant. You will get a notification when it reconnects.")})();'
-)
+# The bookmarklet, one statement per line for reading; build_bookmarklet()
+# strips the line breaks. __HA__ / __WH__ / __CID__ are filled in per install.
+# It must run on https://www.republicservices.com: the silent sign-in answers
+# only to that origin. Every sign-in gets its own random state and nonce, and
+# the hidden iframe is removed afterwards. Home Assistant already serves
+# webhooks with CORS for any origin, so the bookmarklet can read the reply and
+# say what happened. A real success says "reconnected": Home Assistant answers
+# an unknown (replaced) webhook address with an empty 200.
+# Keep "%" out of this code: browsers percent-decode javascript: URLs.
+_BOOKMARKLET_SRC = r"""
+(async()=>{const HA="__HA__",WH="__WH__",O="https://www.republicservices.com";
+if(location.origin!==O){alert("Open www.republicservices.com, sign in, then click this bookmark on that tab.");return}
+const C="__CID__",R=O+"/auth",A="https://my.republicservices.com",
+u=b=>btoa(String.fromCharCode(...new Uint8Array(b))).replace(/\+/g,"-").replace(/\//g,"_").replace(/=+$/,""),
+n=()=>u(crypto.getRandomValues(new Uint8Array(32))),
+v=n(),s=n(),
+h=u(await crypto.subtle.digest("SHA-256",new TextEncoder().encode(v))),
+q=new URLSearchParams({client_id:C,response_type:"code",redirect_uri:R,audience:"https://rscom-rsa",
+scope:"openid profile email offline_access",code_challenge:h,code_challenge_method:"S256",
+prompt:"none",response_mode:"web_message",state:s,nonce:n()}),
+f=document.createElement("iframe"),
+p=await new Promise(res=>{let t;
+function d(x){clearTimeout(t);window.removeEventListener("message",m);f.remove();res(x)}
+function m(e){if(e.origin!==A)return;const x=e.data&&e.data.response;if(x&&x.state===s&&(x.code||x.error))d(x)}
+window.addEventListener("message",m);f.style.display="none";f.src=A+"/authorize?"+q;
+document.body.appendChild(f);t=setTimeout(()=>d({error:"timeout"}),1e4)});
+if(!p.code){alert(p.error==="timeout"?"Republic Services didn't answer. Reload the page and click the bookmark again.":"You are not signed in to Republic Services on this tab. Sign in, then click the bookmark again.");return}
+const r=await fetch(A+"/oauth/token",{method:"POST",headers:{"Content-Type":"application/json"},
+body:JSON.stringify({grant_type:"authorization_code",client_id:C,code:p.code,code_verifier:v,redirect_uri:R})}),
+j=await r.json().catch(()=>({}));
+if(!j.refresh_token){alert("Republic did not return a token (HTTP "+r.status+"). Try again in a minute.");return}
+const M={200:"Done: Home Assistant is reconnected to Republic Services.",
+400:"Home Assistant didn't receive the sign-in. Click the bookmark again.",
+401:"Republic rejected the new sign-in. Sign out, sign in again, then click the bookmark.",
+403:"That sign-in can't see the Republic Services account set up in Home Assistant.",
+404:"This bookmark is out of date. Copy the new one from the integration's Configure page.",
+429:"Already reconnecting. Wait 10 seconds before trying again.",
+502:"Home Assistant couldn't reach Republic Services. Try again in a few minutes."};
+let x;try{x=await fetch(HA+"/api/webhook/"+WH,{method:"POST",headers:{"Content-Type":"text/plain"},
+body:JSON.stringify({refresh_token:j.refresh_token})})}
+catch(e){alert("Sent to Home Assistant, but couldn't read its reply. You'll get a notification if it reconnected. If not, check that "+HA+" opens from this computer, or copy a new bookmark from the Configure page.");return}
+const y=await x.text().catch(()=>"");
+alert(x.status===200&&y!=="reconnected"?M[404]:M[x.status]||"Home Assistant answered HTTP "+x.status+".")})();
+"""
 
+_BOOKMARKLET = "javascript:" + "".join(
+    line.strip() for line in _BOOKMARKLET_SRC.strip().splitlines()
+)
 
 def build_bookmarklet(ha_url: str, webhook_id: str) -> str:
     """Return this install's personal Reconnect bookmarklet."""
@@ -79,6 +100,10 @@ def build_bookmarklet(ha_url: str, webhook_id: str) -> str:
         .replace("__WH__", webhook_id)
         .replace("__CID__", CLIENT_ID)
     )
+
+
+def _reply(status: int, text: str = "") -> web.Response:
+    return web.Response(status=status, text=text)
 
 
 @callback
@@ -114,12 +139,25 @@ def async_ensure_webhook(hass: HomeAssistant, entry: ConfigEntry) -> None:
 
 @callback
 def async_remove_webhook(hass: HomeAssistant, entry: ConfigEntry) -> None:
-    """Unregister the entry's webhook (only when the entry is deleted)."""
+    """Unregister the entry's webhook (entry deleted, or address replaced)."""
     webhook_id = entry.data.get(CONF_WEBHOOK_ID)
     registered: set[str] = hass.data.setdefault(_REGISTERED_KEY, set())
     if webhook_id and webhook_id in registered:
         webhook.async_unregister(hass, webhook_id)
         registered.discard(webhook_id)
+    _LAST_ATTEMPT.pop(entry.entry_id, None)
+
+
+@callback
+def async_regenerate_webhook(hass: HomeAssistant, entry: ConfigEntry) -> str:
+    """Replace the reconnect address; the old bookmark stops working."""
+    async_remove_webhook(hass, entry)
+    webhook_id = webhook.async_generate_id()
+    hass.config_entries.async_update_entry(
+        entry, data={**entry.data, CONF_WEBHOOK_ID: webhook_id}
+    )
+    async_ensure_webhook(hass, entry)
+    return webhook_id
 
 
 @callback
@@ -144,13 +182,13 @@ async def _async_handle_webhook(
         ),
         None,
     )
-    if entry is None:
-        return web.Response(status=404)
+    if entry is None or entry.disabled_by is not None:
+        return _reply(404)
 
     # Each post costs a sign-in at Republic; don't let repeats hammer it.
     now = time.monotonic()
     if now - _LAST_ATTEMPT.get(entry.entry_id, 0.0) < WEBHOOK_MIN_INTERVAL_SECONDS:
-        return web.Response(status=429)
+        return _reply(429)
     _LAST_ATTEMPT[entry.entry_id] = now
 
     try:
@@ -164,10 +202,25 @@ async def _async_handle_webhook(
     )
     if not token:
         _async_fail(hass, entry, "no_token", "The request didn't contain a token.")
-        return web.Response(status=400)
+        return _reply(400)
+
+    saved: list[str] = []
+
+    async def _save_verified_token(rotated: str) -> None:
+        # Right account: keep the working token now, before the slower lookups.
+        hass.config_entries.async_update_entry(
+            entry, data={**entry.data, CONF_REFRESH_TOKEN: rotated}
+        )
+        saved.append(rotated)
 
     try:
-        rotated, data = await async_discover(async_get_clientsession(hass), token)
+        rotated, data = await async_discover(
+            async_get_clientsession(hass),
+            token,
+            expected_account_id=str(entry.data[CONF_ACCOUNT_ID]),
+            expected_site_id=entry.data.get(CONF_SITE_ID),
+            on_account_verified=_save_verified_token,
+        )
     except RepublicAuthError:
         _async_fail(
             hass,
@@ -176,19 +229,27 @@ async def _async_handle_webhook(
             "Republic rejected the token. Sign in again on republicservices.com "
             "and click the bookmark once more.",
         )
-        return web.Response(status=401)
-    except RepublicApiError as err:
-        _async_fail(hass, entry, "cannot_connect", str(err))
-        return web.Response(status=502)
-
-    if str(data[CONF_ACCOUNT_ID]) != str(entry.data[CONF_ACCOUNT_ID]):
+        return _reply(401)
+    except RepublicWrongAccountError:
         _async_fail(
             hass,
             entry,
             "wrong_account",
-            "That token belongs to a different Republic Services account.",
+            "That sign-in can't see the Republic Services account set up here.",
         )
-        return web.Response(status=403)
+        return _reply(403)
+    except RepublicApiError as err:
+        if not saved:
+            _async_fail(hass, entry, "cannot_connect", str(err))
+            return _reply(502)
+        # The token is good and already stored; only the cart refresh failed.
+        # Keep the carts we have and carry on.
+        _LOGGER.warning(
+            "Republic Services reconnected, but the cart list couldn't be "
+            "refreshed (%s); keeping the existing carts",
+            err,
+        )
+        rotated, data = saved[-1], {}
 
     # Keep the webhook ID, same-day report guard, etc.; refresh the rest.
     hass.config_entries.async_update_entry(
@@ -205,4 +266,4 @@ async def _async_handle_webhook(
     hass.config_entries.async_schedule_reload(entry.entry_id)
     _LOGGER.info("Republic Services reconnected through the bookmarklet")
     hass.bus.async_fire(EVENT_RECONNECTED, {"entry_title": entry.title})
-    return web.Response(status=200, text="ok")
+    return _reply(200, "reconnected")

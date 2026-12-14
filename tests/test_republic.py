@@ -162,6 +162,10 @@ async def test_options_flow_shows_bookmarklet(hass: HomeAssistant, aioclient_moc
     bm = result["description_placeholders"]["bookmarklet"]
     assert bm.startswith("javascript:") and "https://ha.example.org" in bm and "wh-test-5" in bm
     assert "__HA__" not in bm and "__WH__" not in bm and "__CID__" not in bm
+    assert 'state:"ha"' not in bm and "state:s" in bm, "state must be random per sign-in"
+    assert "location.origin!==O" in bm and "f.remove()" in bm
+    assert "no-cors" not in bm, "the bookmarklet must read Home Assistant's reply"
+    assert "%" not in bm, "browsers percent-decode javascript: URLs"
     js = tmp_path / "bookmarklet.js"
     js.write_text(bm[len("javascript:"):])
     if shutil.which("node"):
@@ -211,3 +215,154 @@ async def test_reauth_form_rejects_other_account(hass: HomeAssistant, aioclient_
     mock_token_ok(aioclient_mock); mock_account(aioclient_mock, acct="900000000009")
     res = await hass.config_entries.flow.async_configure(flow["flow_id"], {CONF_REFRESH_TOKEN: "x"})
     assert res["type"] == "form" and res["errors"] == {"base": "wrong_account"}
+
+
+# --- v0.1.5 ---------------------------------------------------------------
+
+OTHER = "100000000002"
+
+
+async def _setup_dead(hass, aioclient_mock, wh):
+    mock_token_dead(aioclient_mock)
+    entry = MockConfigEntry(domain=DOMAIN, data={**entry_data(), CONF_WEBHOOK_ID: wh}, unique_id=ACCT)
+    entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    assert entry.state is ConfigEntryState.SETUP_ERROR
+    aioclient_mock.clear_requests()
+    return entry
+
+
+async def _post(hass_client_no_auth, wh, body=None, **headers):
+    client = await hass_client_no_auth()
+    return await client.post(f"/api/webhook/{wh}", data=json.dumps(body) if body else "{}",
+                             headers={"Content-Type": "text/plain", **headers})
+
+
+async def test_reconnect_uses_the_pinned_account(hass: HomeAssistant, aioclient_mock, hass_client_no_auth):
+    """A login with two accounts: the entry's account is used, not the first listed."""
+    entry = await _setup_dead(hass, aioclient_mock, "wh-pin")
+    mock_token_ok(aioclient_mock, new="rt-pinned")
+    aioclient_mock.get(f"{API}/api/v2/mr/users/default?refresh=false",
+                       json={"data": {"accounts": [{"accountId": OTHER}, {"accountId": ACCT}], "contact": {}}})
+    other_site = "29999999"
+    aioclient_mock.get(f"{API}/api/v1/mr/accounts/{OTHER}/sites?pageNumber=1&pageSize=1000&refresh=false",
+                       json={"data": [{"siteId": other_site, "siteAddress": {"addressLine1": "9 ELSEWHERE"}}]})
+    aioclient_mock.post(f"{API}/api/v2/mr/accounts/{OTHER}/sites/{other_site}/containers", json={"data": CONTAINERS})
+    mock_account(aioclient_mock)  # the entry's own account (its users mock is shadowed by the one above)
+    resp = await _post(hass_client_no_auth, "wh-pin", {"refresh_token": "fresh"})
+    assert resp.status == 200
+    await hass.async_block_till_done()
+    assert entry.data["account_id"] == ACCT and entry.data["site_id"] == SITE
+    assert entry.data[CONF_REFRESH_TOKEN] == "rt-pinned"
+    assert not any(f"/accounts/{OTHER}/" in str(c[1]) for c in aioclient_mock.mock_calls), \
+        "the other account must not even be looked at"
+
+
+async def test_reconnect_keeps_token_when_cart_lookup_fails(hass: HomeAssistant, aioclient_mock, hass_client_no_auth):
+    entry = await _setup_dead(hass, aioclient_mock, "wh-keep")
+    events = async_capture_events(hass, EVENT_RECONNECTED)
+    mock_token_ok(aioclient_mock, new="rt-kept")
+    aioclient_mock.get(f"{API}/api/v1/mr/accounts/{ACCT}/sites?pageNumber=1&pageSize=1000&refresh=false",
+                       status=500, text="<html>oops</html>")
+    mock_account(aioclient_mock)  # its sites mock is shadowed by the 500 above
+    resp = await _post(hass_client_no_auth, "wh-keep", {"refresh_token": "fresh"})
+    assert resp.status == 200
+    await hass.async_block_till_done()
+    assert entry.data[CONF_REFRESH_TOKEN] == "rt-kept", "a verified token must never be lost"
+    assert entry.data["carts"] == CARTS, "existing carts are kept"
+    assert entry.state is ConfigEntryState.LOADED and len(events) == 1
+
+
+async def test_webhook_reply_is_readable_by_republic_page(  # HA adds CORS for webhooks
+hass: HomeAssistant, aioclient_mock, hass_client_no_auth):
+    entry = await _setup_dead(hass, aioclient_mock, "wh-cors")
+    mock_token_ok(aioclient_mock); mock_account(aioclient_mock)
+    resp = await _post(hass_client_no_auth, "wh-cors", {"refresh_token": "fresh"},
+                       Origin="https://www.republicservices.com")
+    assert resp.status == 200 and await resp.text() == "reconnected"
+    assert resp.headers.get("Access-Control-Allow-Origin") == "https://www.republicservices.com"
+    await hass.async_block_till_done()
+    assert entry.state is ConfigEntryState.LOADED
+
+
+async def test_webhook_ignores_disabled_entry(hass: HomeAssistant, aioclient_mock, hass_client_no_auth):
+    mock_token_ok(aioclient_mock); mock_account(aioclient_mock)
+    entry = MockConfigEntry(domain=DOMAIN, data={**entry_data(), CONF_WEBHOOK_ID: "wh-off"}, unique_id=ACCT)
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    from homeassistant.config_entries import ConfigEntryDisabler
+    await hass.config_entries.async_set_disabled_by(entry.entry_id, ConfigEntryDisabler.USER)
+    await hass.async_block_till_done()
+    calls = len(aioclient_mock.mock_calls)
+    resp = await _post(hass_client_no_auth, "wh-off", {"refresh_token": "fresh"})
+    assert resp.status == 404
+    assert len(aioclient_mock.mock_calls) == calls, "a disabled entry must not sign in"
+
+
+async def test_options_can_replace_the_reconnect_address(hass: HomeAssistant, aioclient_mock, hass_client_no_auth):
+    await hass.config.async_update(external_url="https://ha.example.org")
+    mock_token_ok(aioclient_mock); mock_account(aioclient_mock)
+    entry = MockConfigEntry(domain=DOMAIN, data={**entry_data(), CONF_WEBHOOK_ID: "wh-old"}, unique_id=ACCT)
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    result = await hass.config_entries.options.async_init(entry.entry_id)
+    result = await hass.config_entries.options.async_configure(result["flow_id"], {"regenerate": True})
+    assert result["type"] == "form" and result["step_id"] == "regenerated"
+    new_id = entry.data[CONF_WEBHOOK_ID]
+    assert new_id != "wh-old" and new_id in result["description_placeholders"]["bookmarklet"]
+    old = await _post(hass_client_no_auth, "wh-old", {"refresh_token": "x"})
+    assert old.status == 200 and await old.text() != "reconnected", "old address must be gone"
+    new = await _post(hass_client_no_auth, new_id)
+    assert new.status == 400, "new address must answer"
+    done = await hass.config_entries.options.async_configure(result["flow_id"], {})
+    assert done["type"] == "create_entry"
+
+
+async def test_history_auth_error_starts_reauth(hass: HomeAssistant, aioclient_mock):
+    from unittest.mock import patch
+    from custom_components.republic_services.api import RepublicApi, RepublicAuthError
+    mock_token_ok(aioclient_mock); mock_account(aioclient_mock)
+    entry = MockConfigEntry(domain=DOMAIN, data=entry_data(), unique_id=ACCT)
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    coordinator = hass.data[DOMAIN][entry.entry_id]["coordinator"]
+    with patch.object(RepublicApi, "async_get_service_history", side_effect=RepublicAuthError("dead")):
+        await coordinator.async_refresh()
+        await hass.async_block_till_done()
+    assert ir.async_get(hass).async_get_issue(DOMAIN, f"auth_expired_{entry.entry_id}") is not None
+    assert hass.config_entries.flow.async_progress_by_handler(DOMAIN, match_context={"source": SOURCE_REAUTH})
+
+
+async def test_non_json_reply_is_a_clean_error(hass: HomeAssistant, aioclient_mock):
+    mock_token_ok(aioclient_mock)
+    aioclient_mock.get(f"{API}/api/v2/mr/users/default?refresh=false", text="<html>maintenance</html>")
+    result = await hass.config_entries.flow.async_init(DOMAIN, context={"source": "user"})
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {CONF_REFRESH_TOKEN: "t"})
+    assert result["type"] == "form" and result["errors"] == {"base": "cannot_connect"}
+
+
+async def test_timeout_is_transient(hass: HomeAssistant, aioclient_mock):
+    aioclient_mock.post(TOKEN_URL, exc=TimeoutError())
+    entry = MockConfigEntry(domain=DOMAIN, data=entry_data(), unique_id=ACCT)
+    entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    assert entry.state is ConfigEntryState.SETUP_RETRY
+    assert ir.async_get(hass).async_get_issue(DOMAIN, f"auth_expired_{entry.entry_id}") is None
+
+
+async def test_user_flow_creates_entry(hass: HomeAssistant, aioclient_mock):
+    mock_token_ok(aioclient_mock, new="rt-first"); mock_account(aioclient_mock)
+    result = await hass.config_entries.flow.async_init(DOMAIN, context={"source": "user"})
+    field = result["data_schema"].schema
+    [key] = list(field)
+    assert field[key].config["type"] == "password"
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {CONF_REFRESH_TOKEN: " t "})
+    await hass.async_block_till_done()
+    assert result["type"] == "create_entry"
+    assert result["data"][CONF_REFRESH_TOKEN] == "rt-first" and result["data"]["account_id"] == ACCT
+    assert result["title"] == "Republic Services (123 EXAMPLE ST)"
